@@ -18,6 +18,7 @@ import UnitPicker from "./UnitPicker.jsx";
 import { readUnlock, writeUnlock, clearUnlock } from "./identity.js";
 import { sayOffline } from "./dbError.js";
 import DrivingTab from "./DrivingTab.jsx";
+import SnowTab from "./SnowTab.jsx";
 
 /* ── The Timecard section ─────────────────────────────────────────
    Your own hours for one day. Behind a PIN, because this is the one
@@ -187,6 +188,39 @@ export default function TimecardSection({ who, tab, onBusy, go, focus, onClearFo
             date: e.date, vehId: e.vehId, unitLabel: e.unit, where: e.where,
             hours: e.hours, costCode, workOrder: e.workOrder, note: e.note,
           }))}
+          onDelete={(id) => run(() => time.deleteEntry(id))} />
+      </Body>
+    );
+  }
+
+  /* A snow run: start time and hours on each plow truck, all charged to
+     job 100810. Behind the PIN like every other tab of somebody's pay. */
+  if (tab === "snow") {
+    if (!unlocked) {
+      return (
+        <Body err={err}>
+          <Gate who={who} onIn={(u) => { writeUnlock(u); setUnlocked(u); }} />
+        </Body>
+      );
+    }
+    return (
+      <Body err={err}>
+        <SnowTab date={date} onDate={setDate} mechanicId={unlocked.id} entries={entries}
+          vehicles={vehicles} codes={codes} busy={busy}
+          onSave={async (plan) => {
+            /* Lines first, then the punch: hours that are on the card
+               with no punch beside them show as a gap somebody can see
+               and fix, where a punch with no hours is a day paid for
+               nothing. If anything fails, the form keeps what was typed. */
+            let ok = true;
+            await run(async () => {
+              try {
+                for (const e of plan.entries) await time.addEntry({ ...e, mechanicId: unlocked.id });
+                if (plan.punch) await clock.addShift(unlocked.id, date, plan.punch, unlocked.name);
+              } catch (e) { ok = false; throw e; }
+            });
+            return ok;
+          }}
           onDelete={(id) => run(() => time.deleteEntry(id))} />
       </Body>
     );
