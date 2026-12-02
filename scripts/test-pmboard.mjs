@@ -3,9 +3,9 @@
    scripts/test-pmfromcard.mjs holds the rules. This holds what only the
    screen can show:
 
-   1. The board is one row per truck. DT-873 had three rows for one visit
-      (oil, fuel filters, air filter); now it has one row listing what is
-      due, and one Record that ticks all of it.
+   1. The Due page is the 15K service and nothing else: what is due, what
+      is coming up next, and the units with no 15K on record (which can
+      never come due). A grease that is overdue is not on it.
    2. The odometer is checked against Motive. 283,625 typed on a truck
       Motive reads at 383,425 — DT-873's real slip — stops the save, says
       why, and "Use 383,425" fixes it. Blank saves Motive's number.
@@ -33,7 +33,8 @@ const MECH = { id: "m1", name: "Pat Testmechanic", email: "pat.testmechanic@thea
 const veh = (id, number) => ({ id, number, make: "Mack", model: "Granite", model_year: "2022",
   division: "DT", axle_config: "dump12", motive_vehicle_id: null, motive_asset_id: null,
   active: true, notes: null, created_at: "2026-01-01", updated_at: "2026-01-01" });
-const vehicles = [veh("v873", "DT-873"), veh("v861", "DT-861"), veh("v900", "DT-900")];
+const vehicles = [veh("v873", "DT-873"), veh("v861", "DT-861"), veh("v865", "DT-865"),
+  veh("v900", "DT-900")];
 
 const prog = (id, name, miles, months, sort) => ({ id, name, category: "", interval_miles: miles,
   interval_months: months, lead_miles: null, lead_days: null, est_hours: 1, applies_to: null,
@@ -41,25 +42,35 @@ const prog = (id, name, miles, months, sort) => ({ id, name, category: "", inter
 const programs = [
   prog("svc", "15K service", 15000, null, 10),
   prog("gr", "Chassis lube / grease", 5000, null, 20),
-  prog("dot", "DOT annual inspection", null, 12, 90),
+  /* Sorted ahead of the 15K on purpose: the page has to find the 15K by
+     what it is, not by being first in the list. */
+  prog("dot", "DOT annual inspection", null, 12, 1),
   { ...prog("air", "Air filter", 30000, null, 40), active: false },
 ];
 
 const due = (vehicle_id, truck, program_id, program, miles_remaining, last_odometer) => ({
   vehicle_id, truck, division: "DT", program_id, program, category: "",
   interval_miles: 5000, interval_months: null, est_hours: 1, lead_miles: 500, lead_days: 30,
-  last_date: "2026-10-01", last_odometer, last_by: "Sam Testmechanic", last_engine_hours: null,
-  current_odometer: 384754, odometer_date: TODAY, due_at_odometer: null,
-  miles_remaining, due_date: null, days_remaining: null, level: miles_remaining <= 0 ? "over" : "soon",
+  last_date: last_odometer == null ? null : "2026-10-01", last_odometer,
+  last_by: last_odometer == null ? null : "Sam Testmechanic", last_engine_hours: null,
+  current_odometer: 384754, odometer_date: TODAY,
+  due_at_odometer: last_odometer == null ? null : last_odometer + 15000,
+  miles_remaining, due_date: null, days_remaining: null,
+  level: last_odometer == null ? "nobaseline" : miles_remaining <= 0 ? "over"
+    : miles_remaining <= 1500 ? "soon" : "ok",
 });
 
 const rows = {
   tw_vehicles: vehicles,
   tw_pm_programs: programs,
   tw_pm_due: [
+    /* DT-873 is 3,831 over on its grease — and that must not be on the
+       page, which is the 15K service now. */
     due("v873", "DT-873", "gr", "Chassis lube / grease", -3831, 375923),
     due("v873", "DT-873", "svc", "15K service", 300, 370000),
-    due("v861", "DT-861", "gr", "Chassis lube / grease", -400, 373279),
+    due("v865", "DT-865", "svc", "15K service", 9000, 360000),
+    due("v861", "DT-861", "svc", "15K service", 2635, 358000),
+    due("v900", "DT-900", "svc", "15K service", null, null),
   ],
   tw_pm_completions: [{ id: "c0", vehicle_id: "v861", program_id: "gr", done_date: "2026-09-22",
     done_odometer: 373279, done_by: "Sam Testmechanic", hours: 0.5, engine_hours: null, note: null,
@@ -119,28 +130,49 @@ if (!(await pmTab.isVisible().catch(() => false))) {
 await page.getByRole("button", { name: "PM", exact: true }).first().click();
 await page.waitForTimeout(1500);
 
-console.log("── one row per truck ──");
+console.log("── the 15K service and nothing else ──");
 let t = await page.locator("body").innerText();
-const rowsOf = (truck) => page.locator("tbody tr").filter({ hasText: truck });
-ok("DT-873 is on the board once", (await rowsOf("DT-873").count()) === 1,
-  String(await rowsOf("DT-873").count()));
-const r873 = (await rowsOf("DT-873").first().innerText()).replace(/\s+/g, " ");
-ok("…listing both services due on it", /Chassis lube/.test(r873) && /15K service/.test(r873), r873);
-ok("…worst first", r873.indexOf("Chassis lube") < r873.indexOf("15K service"), r873);
-ok("…with how far over", /3,831 mi over/.test(r873), r873);
-ok("the header counts trucks, not services", /2 trucks overdue/.test(t),
+ok("an overdue grease is not on the Due page", !/Chassis lube/.test(t),
+  (t.match(/[^\n]*Chassis lube[^\n]*/) || [""])[0]);
+ok("the header is the 15K", /15K service: 0 overdue · 1 due soon/.test(t),
   (t.match(/[^\n]*overdue[^\n]*/) || [""])[0]);
-ok("no-baseline is said in units, once", /1 of 3 units have never had a service recorded/.test(t),
-  (t.match(/[^\n]*never had a service[^\n]*/) || [""])[0]);
+ok("…and says what is next after it", /Next up DT-861, 2,635 miles to go/.test(t),
+  (t.match(/Next up[^\n]*/) || [""])[0]);
+
+/* The card around a table: the innermost div holding both its heading
+   and a table. Outer wrappers hold the heading too, and come first. */
+const table = (title) => page.locator("div")
+  .filter({ has: page.getByText(new RegExp(`^${title} · \\d+$`, "i")) })
+  .filter({ has: page.locator("table") }).last().locator("tbody tr");
+const dueRows = (await table("Due now").allInnerTexts()).map((x) => x.replace(/\s+/g, " "));
+ok("Due now is DT-873 alone", dueRows.length === 1 && /DT-873/.test(dueRows[0]), dueRows.join(" | "));
+ok("…300 miles to go, due at 385,000", /385,000/.test(dueRows[0]) && /300 mi to go/.test(dueRows[0]),
+  dueRows[0]);
+const coming = (await table("Coming up").allInnerTexts()).map((x) => x.replace(/\s+/g, " "));
+ok("Coming up lists the rest, nearest first",
+  coming.length === 2 && /DT-861/.test(coming[0]) && /DT-865/.test(coming[1]), coming.join(" | "));
+
+ok("a unit with no 15K on record is counted", /1 unit has no 15K service on record/.test(t),
+  (t.match(/[^\n]*on record[^\n]*/) || [""])[0]);
+await page.getByRole("button", { name: "Show the 1" }).click();
+await page.waitForTimeout(300);
+await page.getByRole("button", { name: "DT-900", exact: true }).click();
+await page.waitForTimeout(800);
+t = await page.locator("body").innerText();
+ok("…and tapping it opens Record on DT-900 with the 15K ticked",
+  /Record a service[\s\S]*DT-900/.test(t) && /Record service/i.test(t), t.slice(-600));
+await page.getByRole("button", { name: "Cancel" }).click();
+await page.waitForTimeout(400);
 
 console.log("\n── recording from the board ──");
-await rowsOf("DT-873").first().getByRole("button", { name: "Record" }).click();
+await page.locator("tbody tr").filter({ hasText: "DT-873" }).first()
+  .getByRole("button", { name: "Record" }).click();
 await page.waitForTimeout(800);
-const dlg = page.locator("div").filter({ hasText: /^Record a service/ }).last();
 t = await page.locator("body").innerText();
 ok("the dialog opens on DT-873", /Record a service[\s\S]*DT-873/.test(t));
-ok("…with both due services ticked", /Record 2 services/i.test(t),
-  (t.match(/Record \d services|Record service/i) || [""])[0]);
+const on = async (b) => /rgb\(255, 255, 255\)/.test(await b.evaluate((e) => getComputedStyle(e).color));
+ok("…with the 15K ticked", await on(page.getByRole("button", { name: "15K service", exact: true }).first()));
+ok("…and nothing else", !(await on(page.getByRole("button", { name: "Chassis lube / grease", exact: true }).first())));
 ok("…and the turned-off Air filter is not offered",
   (await page.getByRole("button", { name: "Air filter", exact: true }).count()) === 0);
 ok("the odometer box shows Motive's reading", (await page.getByPlaceholder("Motive: 383,425").count()) === 1);
@@ -151,7 +183,7 @@ await page.waitForTimeout(300);
 t = await page.locator("body").innerText();
 ok("283,625 is caught", /Motive reads 383,425\. 283,625 is 99,800 miles less/.test(t),
   (t.match(/Motive reads[^\n]*/) || [""])[0]);
-const saveBtn = page.getByRole("button", { name: /^Record (2 services|service)$/ });
+const saveBtn = page.getByRole("button", { name: /^Record (\d services|service)$/ });
 ok("…and the save is held", await saveBtn.isDisabled());
 await page.getByRole("button", { name: "Use 383,425" }).click();
 await page.waitForTimeout(300);
@@ -160,10 +192,9 @@ ok("…and the save is free", !(await saveBtn.isDisabled()));
 await saveBtn.click();
 await page.waitForTimeout(1200);
 let posted = pmPosts();
-ok("two services recorded", posted.length === 2, JSON.stringify(posted));
-ok("…both on DT-873 at 383,425",
-  posted.every((p) => p.vehicle_id === "v873" && p.done_odometer === 383425), JSON.stringify(posted));
-ok("…the grease and the 15K", posted.map((p) => p.program_id).sort().join() === "gr,svc");
+ok("the 15K is recorded once", posted.length === 1 && posted[0].program_id === "svc", JSON.stringify(posted));
+ok("…on DT-873 at 383,425", posted[0]?.vehicle_id === "v873" && posted[0]?.done_odometer === 383425,
+  JSON.stringify(posted[0]));
 
 console.log("\n── the timecard notices a grease ──");
 await page.getByRole("button", { name: "Timecard", exact: true }).first().click();
@@ -180,7 +211,6 @@ await page.getByLabel("Work performed").first().fill("Greased");
 await page.waitForTimeout(1200);
 
 const pmType = page.getByRole("button", { name: "PM service", exact: true }).first();
-const on = async (b) => /rgb\(255, 255, 255\)/.test(await b.evaluate((e) => getComputedStyle(e).color));
 ok("writing Greased ticks PM service", await on(pmType));
 const greaseChip = page.getByRole("button", { name: "Chassis lube / grease", exact: true }).first();
 ok("…and the grease", (await greaseChip.count()) === 1 && await on(greaseChip));
