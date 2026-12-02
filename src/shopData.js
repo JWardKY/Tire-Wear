@@ -301,12 +301,23 @@ export async function listPmForVehicle(vehicleId) {
   return data.map(toDue);
 }
 
-/* Which units have ever had a service recorded. Everything else has no
-   clock on anything, which the board says once, in units, rather than
-   as three thousand truck-and-service pairs. */
-export async function pmServicedVehicleIds() {
-  const rows = await fetchAll("tw_pm_completions", "vehicle_id", "vehicle_id");
-  return new Set(rows.map((r) => r.vehicle_id));
+/* Every truck's row for one service, whatever its level — the Due page
+   is one service now, so it can afford the whole list (a row per unit,
+   under three hundred) and show what is coming as well as what is due. */
+export async function listPmDueFor(programId) {
+  const rows = [];
+  const PAGE = 1000;
+  for (let from = 0; ; from += PAGE) {
+    const { data, error } = await supabase
+      .from("tw_pm_due")
+      .select("*")
+      .eq("program_id", programId)
+      .range(from, from + PAGE - 1);
+    if (error) throw error;
+    rows.push(...data);
+    if (data.length < PAGE) break;
+  }
+  return rows.map(toDue);
 }
 
 export async function pmLevelCounts() {

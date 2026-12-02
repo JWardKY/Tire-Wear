@@ -7,6 +7,7 @@ import {
 import * as shop from "./shopData.js";
 import { saySo, sayOffline, tooBig } from "./dbError.js";
 import * as pmOdo from "./pmOdo.js";
+import { kindOf } from "./pmFromCard.js";
 
 /* ── The PM section ───────────────────────────────────────────────
    A program is a service and how often it is due, by miles or by
@@ -75,7 +76,6 @@ export default function PmSection({ who, tab, onBusy }) {
   const [err, setErr] = useState(null);
   const [busy, setBusy] = useState(false);
   const [due, setDue] = useState([]);
-  const [serviced, setServiced] = useState(0);
   const [programs, setPrograms] = useState([]);
   const [vehicles, setVehicles] = useState([]);
   const [recording, setRecording] = useState(null);
@@ -83,14 +83,9 @@ export default function PmSection({ who, tab, onBusy }) {
   const [q, setQ] = useState("");
 
   const reload = useCallback(async () => {
-    const [d, c, p, v] = await Promise.all([
-      shop.listPmDue(["over", "soon"]),
-      shop.pmServicedVehicleIds(),
-      shop.listPrograms(),
-      shop.listVehicles(),
-    ]);
-    setDue(d);
-    setServiced(v.filter((x) => c.has(x.id)).length);
+    const [p, v] = await Promise.all([shop.listPrograms(), shop.listVehicles()]);
+    const main = boardProgram(p);
+    setDue(main ? await shop.listPmDueFor(main.id) : []);
     setPrograms(p);
     setVehicles(v);
   }, []);
@@ -131,11 +126,10 @@ export default function PmSection({ who, tab, onBusy }) {
     }
   }, [reload]);
 
+  const main = boardProgram(programs);
   const shown = useMemo(() => {
     const s = q.trim().toLowerCase();
-    return due
-      .filter((r) => !s || `${r.truck} ${r.program} ${r.category}`.toLowerCase().includes(s))
-      .sort(byUrgency);
+    return due.filter((r) => !s || r.truck.toLowerCase().includes(s));
   }, [due, q]);
 
   if (!ready) return <div style={{ padding: 40, color: C.muted }}>Loading the PM board…</div>;
@@ -158,8 +152,7 @@ export default function PmSection({ who, tab, onBusy }) {
             onErr={setErr}
             onDelete={(r) => run(() => shop.deleteCompletion(r.id))} />
         ) : (
-          <Board {...{ shown, due, q, setQ, busy, setRecording }}
-            units={vehicles.length} unserviced={vehicles.length - serviced} />
+          <Board {...{ shown, main, q, setQ, busy, setRecording }} />
         )}
       </div>
 
@@ -183,32 +176,99 @@ export default function PmSection({ who, tab, onBusy }) {
   );
 }
 
-/* ── The board, a truck to a row ───────────────────────────────────
-   It was a service to a row, which put DT-873 on the board three times
-   for one visit — oil, fuel filters, air filter — when the shop does all
-   three at once and calls it the 15K service. Those are one service now,
-   and the board is one row per truck: everything due on it, worst first,
-   and one Record that ticks all of it. A truck comes into the bay once;
-   the board should look like that. */
-export function byTruck(rows) {
-  const m = new Map();
-  for (const r of rows) {
-    if (!m.has(r.vehId)) m.set(r.vehId, { vehId: r.vehId, truck: r.truck, odo: r.odo, rows: [] });
-    m.get(r.vehId).rows.push(r);
-  }
-  const out = [...m.values()];
-  out.forEach((t) => {
-    t.rows.sort(byUrgency);
-    t.level = t.rows[0].level;
-  });
-  return out.sort((a, b) => byUrgency(a.rows[0], b.rows[0]));
+/* ── The board is the 15K service ──────────────────────────────────
+   The shop asked for the Due page to be the 15K service and nothing
+   else. Grease, brakes, the annual and the rest are still recorded —
+   from the timecard and from Record a service — and still show on the
+   History tab and in every truck file; they are just not what this page
+   is for.
+
+   One service means the page can show more of it than "what is due":
+   every truck with a 15K on record, next one first, so the next three
+   are visible a week before they are due rather than the day they are.
+   And the trucks with no 15K on record at all, because a truck with no
+   record can never come due — it is the one this page would otherwise
+   never mention. */
+export function boardProgram(programs = []) {
+  const live = programs.filter((p) => p.active !== false && kindOf(p.name) === "service");
+  return live.find((p) => /15\s?k/i.test(p.name)) || live[0] || null;
 }
 
-function Board({ shown, due, unserviced, units, q, setQ, busy, setRecording }) {
-  const over = due.filter((r) => r.level === "over");
-  const soon = due.filter((r) => r.level === "soon");
-  const trucks = byTruck(shown);
-  const nTrucks = (rows) => new Set(rows.map((r) => r.vehId)).size;
+/* Due, coming up, and never recorded — the three parts of the page. */
+export function splitBoard(rows = []) {
+  const due = rows.filter((r) => r.level === "over" || r.level === "soon").sort(byUrgency);
+  const coming = rows.filter((r) => r.level === "ok")
+    .sort((a, b) => (a.milesLeft ?? 1e9) - (b.milesLeft ?? 1e9));
+  const none = rows.filter((r) => r.level === "nobaseline")
+    .sort((a, b) => a.truck.localeCompare(b.truck, "en", { numeric: true }));
+  return { due, coming, none };
+}
+
+function DueTable({ title, rows, busy, onRecord }) {
+  return (
+    <div style={{ background: C.card, border: `1px solid ${C.line}`, borderRadius: 8,
+      overflow: "hidden", marginBottom: 16 }}>
+      <div style={{ padding: "11px 16px", borderBottom: `1px solid ${C.lineSoft}` }}>
+        <SectionLabel noMargin>{title} · {rows.length}</SectionLabel>
+      </div>
+      <div style={{ overflowX: "auto" }}>
+        <table style={{ width: "100%", borderCollapse: "collapse", minWidth: 760 }}>
+          <thead>
+            <tr>
+              {["Truck", "Last 15K", "Odometer", "Next due at", "", "Status", ""].map((h, i) => (
+                <th key={i} style={{ ...th, textAlign: i === 2 || i === 3 ? "right" : "left" }}>{h}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.vehId} style={{ borderTop: `1px solid ${C.lineSoft}` }}>
+                <td style={{ ...td, fontFamily: FM, fontWeight: 600 }}>{r.truck}</td>
+                <td style={{ ...td, color: C.muted, whiteSpace: "nowrap" }}>
+                  {r.lastDate ? fmtDate(r.lastDate) : "—"}
+                  {r.lastOdo != null && <span style={{ fontFamily: FM, fontSize: 11 }}> at {nf(r.lastOdo)}</span>}
+                  {r.lastBy && <span style={{ fontSize: 11.5 }}> · {r.lastBy}</span>}
+                </td>
+                <td style={{ ...td, ...tdNum, color: C.muted }}>{r.odo != null ? nf(r.odo) : "—"}</td>
+                <td style={{ ...td, ...tdNum }}>{r.dueAtOdo != null ? nf(r.dueAtOdo) : "—"}</td>
+                <td style={{ ...td, fontFamily: FM, fontSize: 12.5, whiteSpace: "nowrap",
+                  color: r.level === "over" ? C.pull : r.level === "soon" ? C.watch : C.ink }}>
+                  {trigger(r)}
+                </td>
+                <td style={td}><LevelPill level={r.level} /></td>
+                <td style={{ ...td, textAlign: "right" }}>
+                  <button disabled={busy} onClick={() => onRecord(r)}
+                    className="text-link" style={{ ...linkBtn, fontSize: 12.5 }}>
+                    Record
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+function Board({ shown, main, q, setQ, busy, setRecording }) {
+  const [showNone, setShowNone] = useState(false);
+  const { due, coming, none } = splitBoard(shown);
+  const over = due.filter((r) => r.level === "over").length;
+  const record = (r) => setRecording({ vehId: r.vehId, truck: r.truck, programIds: [main.id] });
+
+  if (!main) {
+    return (
+      <div style={{ background: C.card, border: `1px solid ${C.line}`, borderRadius: 8, padding: 28 }}>
+        <div style={{ fontFamily: FD, fontSize: 22, fontWeight: 700, color: C.green900 }}>
+          No 15K service is set up
+        </div>
+        <p style={{ fontSize: 14, color: C.muted, marginTop: 6, lineHeight: 1.55 }}>
+          Add it on the <b>Programs</b> tab — every 15,000 miles — and this page lists it.
+        </p>
+      </div>
+    );
+  }
 
   return (
     <>
@@ -218,94 +278,69 @@ function Board({ shown, due, unserviced, units, q, setQ, busy, setRecording }) {
         <div>
           <div style={{ fontFamily: FD, fontSize: 22, fontWeight: 700, color: C.green900,
             lineHeight: 1.1 }}>
-            {nTrucks(over)} truck{nTrucks(over) === 1 ? "" : "s"} overdue
-            {" · "}{nTrucks(soon)} due soon
+            {main.name}: {over} overdue · {due.length - over} due soon
           </div>
           <div style={{ fontSize: 12.5, color: C.muted, marginTop: 2 }}>
-            {over.length} service{over.length === 1 ? "" : "s"} overdue and {soon.length} coming
-            up, worked out against each truck's latest odometer reading.
+            {coming.length
+              ? `Next up ${coming[0].truck}, ${nf(coming[0].milesLeft)} miles to go. `
+              : ""}
+            Every {nf(main.miles)} miles, worked out against each truck's latest odometer reading.
           </div>
         </div>
         <div className="flex flex-wrap items-center" style={{ gap: 8 }}>
           <input value={q} onChange={(e) => setQ(e.target.value)}
-            placeholder="Find a truck or a service" style={{ ...inp, width: 220 }} />
-          <Btn onClick={() => setRecording({})}>Record a service</Btn>
+            placeholder="Find a truck" style={{ ...inp, width: 200 }} />
+          <Btn onClick={() => setRecording({ programIds: [main.id] })}>Record a service</Btn>
         </div>
       </div>
 
-      {shown.length === 0 ? (
-        <div style={{ background: C.card, border: `1px solid ${C.line}`, borderRadius: 8, padding: 28 }}>
-          <div style={{ fontFamily: FD, fontSize: 22, fontWeight: 700, color: C.green900 }}>
-            {q ? "Nothing matches that" : "Nothing is due"}
+      {due.length > 0
+        ? <DueTable title="Due now" rows={due} busy={busy} onRecord={record} />
+        : (
+          <div style={{ background: C.card, border: `1px solid ${C.line}`, borderRadius: 8,
+            padding: "16px 18px", marginBottom: 16 }}>
+            <div style={{ fontFamily: FD, fontSize: 18, fontWeight: 700, color: C.green900 }}>
+              {q ? "Nothing due matches that" : `No truck is due for its ${main.name}`}
+            </div>
+            <div style={{ fontSize: 13, color: C.muted, marginTop: 3 }}>
+              A truck shows here {nf(main.leadMiles || Math.ceil((main.miles || 0) / 10))} miles
+              before it is due.
+            </div>
           </div>
-          <p style={{ fontSize: 14, color: C.muted, marginTop: 6, maxWidth: 620, lineHeight: 1.55 }}>
-            {q
-              ? "Try a truck number or the name of a service."
-              : "No truck is inside the warning window on any service it has a record for."}
-          </p>
-        </div>
-      ) : (
-        <div style={{ background: C.card, border: `1px solid ${C.line}`, borderRadius: 8,
-          overflow: "hidden" }}>
-          <div style={{ padding: "11px 16px", borderBottom: `1px solid ${C.lineSoft}` }}>
-            <SectionLabel noMargin>Due now</SectionLabel>
-          </div>
-          <div style={{ overflowX: "auto" }}>
-            <table style={{ width: "100%", borderCollapse: "collapse", minWidth: 760 }}>
-              <thead>
-                <tr>
-                  {["Truck", "What is due", "Odometer", "Status", ""].map((h, i) => (
-                    <th key={h || i} style={{ ...th, textAlign: i === 2 ? "right" : "left" }}>{h}</th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {trucks.map((t) => (
-                  <tr key={t.vehId} style={{ borderTop: `1px solid ${C.lineSoft}`, verticalAlign: "top" }}>
-                    <td style={{ ...td, fontFamily: FM, fontWeight: 600 }}>{t.truck}</td>
-                    <td style={td}>
-                      {t.rows.map((r) => (
-                        <div key={r.programId} style={{ marginBottom: 6 }}>
-                          <span style={{ fontWeight: 600 }}>{r.program}</span>
-                          <span style={{ fontFamily: FM, fontSize: 12.5, marginLeft: 8,
-                            color: r.level === "over" ? C.pull : C.watch }}>
-                            {trigger(r)}
-                          </span>
-                          <div style={{ fontSize: 11.5, color: C.muted }}>
-                            last {r.lastDate ? fmtDate(r.lastDate) : "—"}
-                            {r.lastOdo != null && <span style={{ fontFamily: FM }}> at {nf(r.lastOdo)}</span>}
-                            {r.lastBy && <> · {r.lastBy}</>}
-                          </div>
-                        </div>
-                      ))}
-                    </td>
-                    <td style={{ ...td, ...tdNum, color: C.muted }}>
-                      {t.odo != null ? nf(t.odo) : "—"}
-                    </td>
-                    <td style={td}><LevelPill level={t.level} /></td>
-                    <td style={{ ...td, textAlign: "right" }}>
-                      <button disabled={busy}
-                        onClick={() => setRecording({ vehId: t.vehId, truck: t.truck,
-                          programIds: t.rows.map((r) => r.programId) })}
-                        className="text-link" style={{ ...linkBtn, fontSize: 12.5 }}>
-                        Record
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
+        )}
+
+      {coming.length > 0 && (
+        <DueTable title="Coming up" rows={coming} busy={busy} onRecord={record} />
       )}
 
-      {unserviced > 0 && (
-        <p style={{ fontSize: 12.5, color: C.muted, lineHeight: 1.55, margin: "14px 2px 0",
-          maxWidth: 900 }}>
-          {nf(unserviced)} of {nf(units)} units have never had a service recorded, so nothing
-          can come due on them yet. The clock starts the first time one is recorded — from a
-          mechanic's timecard, or with <b>Record a service</b>.
-        </p>
+      {none.length > 0 && (
+        <div style={{ background: C.card, border: `1px solid ${C.line}`, borderRadius: 8,
+          padding: "12px 16px" }}>
+          <div className="flex flex-wrap items-center justify-between" style={{ gap: 8 }}>
+            <div style={{ fontSize: 13, color: C.ink, lineHeight: 1.5 }}>
+              <b>{nf(none.length)} unit{none.length === 1 ? " has" : "s have"} no {main.name} on
+              record</b>, so {none.length === 1 ? "it" : "they"} can never come due. Record the
+              last one you know about to start the clock.
+            </div>
+            <button onClick={() => setShowNone((v) => !v)} className="text-link"
+              style={{ ...linkBtn, fontSize: 12.5 }}>
+              {showNone ? "Hide them" : `Show the ${nf(none.length)}`}
+            </button>
+          </div>
+          {showNone && (
+            <div className="flex flex-wrap" style={{ gap: 6, marginTop: 10 }}>
+              {none.map((r) => (
+                <button key={r.vehId} disabled={busy} onClick={() => record(r)}
+                  title={`Record a ${main.name} on ${r.truck}`}
+                  style={{ fontFamily: FM, fontSize: 12, padding: "4px 9px", borderRadius: 4,
+                    border: `1px solid ${C.line}`, background: "#fff", color: C.ink,
+                    cursor: "pointer" }}>
+                  {r.truck}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
       )}
     </>
   );
