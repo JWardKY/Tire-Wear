@@ -7,6 +7,8 @@ import * as shop from "./shopData.js";
 import UnitPicker from "./UnitPicker.jsx";
 import { needsPm, ready as cardReady, saveBlock } from "./cardReady.js";
 import { typeQty, settleQty, addQty, lineKey, sameLine } from "./partQty.js";
+import { autoPm, PM_TYPE } from "./pmFromCard.js";
+import * as odoCheck from "./pmOdo.js";
 
 /* ── Equipment worked ─────────────────────────────────────────────
    A mechanic's day, one unit at a time. This is the shape the shop
@@ -70,6 +72,13 @@ const blank = () => ({
   pmPrograms: [],
   pmOdo: "",
   pmEngineHours: "",
+  /* Motive's reading for the truck that day, what the mechanic said when
+     their number did not match it, and whether the PM ticks are the
+     card's guess (pmAuto) or the mechanic's own (pmTouched). */
+  pmMotive: null,
+  pmOdoOk: "",
+  pmAuto: false,
+  pmTouched: false,
   workPerformed: "",
   parts: [],
   seconds: 0,
@@ -382,7 +391,7 @@ export default function EquipmentWorked({ mechanic, date, vehicles, codes, parts
         <UnitCard key={c.key} card={c} index={i} count={cards.length}
           flagged={blocker?.key === c.key}
           now={now} vehicles={vehicles} codeGroups={codeGroups} shops={shops} parts={parts}
-          programs={programs}
+          programs={programs} date={date}
           onPatch={(f) => patch(c.key, f)}
           onClock={() => toggleClock(c.key)}
           onRemove={() => setCards((cs) => (cs.length === 1 ? [blank()] : cs.filter((x) => x.key !== c.key)))} />
@@ -510,7 +519,7 @@ function JobOutcome({ c, onPatch }) {
 /* ── One unit ─────────────────────────────────────────────────── */
 
 function UnitCard({ card: c, index, count, flagged, now, vehicles, codeGroups, shops, parts,
-  programs, onPatch, onClock, onRemove }) {
+  programs, date, onPatch, onClock, onRemove }) {
   const secs = liveSeconds(c, now);
   const running = !!c.runningAt;
   const isShop = !!c.shopWork;
@@ -519,11 +528,27 @@ function UnitCard({ card: c, index, count, flagged, now, vehicles, codeGroups, s
   const shopValue = c.shopCode
     || (shops.find((x) => x.name === c.shop) || {}).code || "";
 
-  const toggleType = (t) => onPatch({
-    workTypes: c.workTypes.includes(t)
-      ? c.workTypes.filter((x) => x !== t)
-      : [...c.workTypes, t],
-  });
+  const toggleType = (t) => {
+    const off = c.workTypes.includes(t);
+    onPatch({
+      workTypes: off ? c.workTypes.filter((x) => x !== t) : [...c.workTypes, t],
+      /* PM SERVICE ticked or unticked by hand is the mechanic deciding,
+         and from then on the card stops guessing. Unticked, the services
+         under it go too — they would otherwise be recorded unseen. */
+      ...(t === PM_TYPE ? { pmTouched: true, ...(off ? { pmPrograms: [] } : {}) } : {}),
+    });
+  };
+
+  /* A PM the card can see from what was written: "Grease", "Serviced
+     truck", DOT / annual ticked. It ticks PM SERVICE and the service, in
+     front of the mechanic, who can take either off. autoPm returns null
+     once the card already says what the words imply, so this settles
+     after one patch rather than going round. */
+  const auto = autoPm(c, programs);
+  useEffect(() => {
+    if (auto) onPatch(auto);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [JSON.stringify(auto)]);
 
   return (
     <div style={{ background: C.card,
@@ -726,7 +751,7 @@ function UnitCard({ card: c, index, count, flagged, now, vehicles, codeGroups, s
       </div>
 
       {needsPm(c) && (
-        <PmDone c={c} programs={programs} vehicles={vehicles} onPatch={onPatch} />
+        <PmDone c={c} programs={programs} vehicles={vehicles} date={date} onPatch={onPatch} />
       )}
 
       <div style={{ marginTop: 12 }}>
@@ -767,7 +792,7 @@ function UnitCard({ card: c, index, count, flagged, now, vehicles, codeGroups, s
    means every unit; otherwise it has to match the truck's division,
    which is the same rule tw_pm_due uses to decide what is even on the
    board for that truck. */
-function PmDone({ c, programs, vehicles, onPatch }) {
+function PmDone({ c, programs, vehicles, date, onPatch }) {
   const veh = vehicles.find((v) => v.id === c.vehId);
   const mine = programs.filter((p) => p.active
     && (!p.appliesTo || !veh?.div || p.appliesTo === veh.div));
@@ -776,9 +801,27 @@ function PmDone({ c, programs, vehicles, onPatch }) {
   /* Nine of twelve programs come due on miles. One recorded without a
      reading can only ever come due by date, which is the difference
      between a board that works and a board that looks like it does. */
-  const needOdo = picked.some((p) => p.miles) && !String(c.pmOdo).trim();
+  /* What Motive said the truck read that day — what a blank box saves,
+     and what a typed one is checked against. Kept on the card so the
+     rule that stops the save (cardReady.js) can see it too. */
+  useEffect(() => {
+    let live = true;
+    if (!c.vehId) return undefined;
+    shop.meterOn(c.vehId, date).then((m) => {
+      if (live && (m?.odo ?? null) !== (c.pmMotive ?? null)) onPatch({ pmMotive: m?.odo ?? null });
+    }).catch(() => {});
+    return () => { live = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [c.vehId, date]);
+
+  const motive = c.pmMotive ?? null;
+  const needOdo = picked.some((p) => p.miles) && !String(c.pmOdo).trim() && motive == null;
+  const odo = odoCheck.checkOdo(c.pmOdo, motive);
+  const far = odo.state === "far";
+  const stood = odoCheck.confirmed(c.pmOdo, c.pmOdoOk);
 
   const toggle = (id) => onPatch({
+    pmTouched: true,
     pmPrograms: c.pmPrograms.includes(id)
       ? c.pmPrograms.filter((x) => x !== id)
       : [...c.pmPrograms, id],
@@ -825,15 +868,43 @@ function PmDone({ c, programs, vehicles, onPatch }) {
           <Field label="Odometer">
             <input type="number" min="0" value={c.pmOdo}
               onChange={(e) => onPatch({ pmOdo: e.target.value })}
-              placeholder={needOdo ? "off the dash" : "optional"}
+              placeholder={motive != null ? `Motive: ${nf(motive)}`
+                : needOdo ? "off the dash" : "optional"}
               style={{ ...inp, fontFamily: FM,
-                       borderColor: needOdo ? C.watch : C.line }} />
+                       borderColor: far && !stood ? C.pull : needOdo ? C.watch : C.line }} />
           </Field>
           <Field label="Engine hours">
             <input type="number" min="0" step="0.1" value={c.pmEngineHours}
               onChange={(e) => onPatch({ pmEngineHours: e.target.value })}
               placeholder="optional" style={{ ...inp, fontFamily: FM }} />
           </Field>
+        </div>
+      )}
+
+      {c.pmPrograms.length > 0 && motive != null && !String(c.pmOdo).trim() && (
+        <div style={{ fontSize: 12.5, color: C.muted, marginTop: 7, lineHeight: 1.5 }}>
+          Left blank, the service is recorded at Motive's {nf(motive)}.
+        </div>
+      )}
+
+      {far && (
+        <div style={{ fontSize: 12.5, marginTop: 7, lineHeight: 1.5, padding: "8px 10px",
+                      borderRadius: 6, background: stood ? C.paper : "#FDECEA",
+                      border: `1px solid ${stood ? C.line : C.pull + "55"}`,
+                      color: stood ? C.muted : C.pull, fontWeight: 600 }}>
+          {odoCheck.sayFar(c.pmOdo, motive)}
+          {!stood && (
+            <div className="flex flex-wrap" style={{ gap: 8, marginTop: 7 }}>
+              <button onClick={() => onPatch({ pmOdo: String(motive), pmOdoOk: "" })}
+                style={{ ...linkBtn, fontSize: 12.5 }} className="text-link">
+                Use {nf(motive)}
+              </button>
+              <button onClick={() => onPatch({ pmOdoOk: String(odo.diff + motive) })}
+                style={{ ...linkBtn, fontSize: 12.5, color: C.muted }} className="text-link">
+                The dash says {nf(odo.diff + motive)}
+              </button>
+            </div>
+          )}
         </div>
       )}
 
