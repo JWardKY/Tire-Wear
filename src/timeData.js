@@ -69,7 +69,10 @@ export async function listCostCodes() {
   const rows = await fetchAll("tw_cost_codes", "*", "sort_order");
   return rows
     .filter((r) => r.active)
-    .map((r) => ({ code: r.code, name: r.name, group: r.code_group }));
+    /* The job a code charges to, where it has one — the shop codes and
+       snow removal do. Payroll reads it in the database; the snow tab
+       uses it to find its code. */
+    .map((r) => ({ code: r.code, name: r.name, group: r.code_group, jobNumber: r.job_number || "" }));
 }
 
 /* ── Time entries ──────────────────────────────────────────────── */

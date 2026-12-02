@@ -47,6 +47,7 @@ export const SECTIONS = [
     subTabs: [
       ["today", "Today"],
       ["driving", "Driving"],
+      ["snow", "Snow removal"],
       ["myjobs", "My jobs"],
       ["history", "My history"],
       ["pin", "My PIN"],

@@ -3010,3 +3010,13 @@ drop policy if exists "tw_day_summary_write" on tw_day_summary;
 create policy "tw_day_summary_write" on tw_day_summary for insert to anon with check (true);
 drop policy if exists "tw_day_summary_update" on tw_day_summary;
 create policy "tw_day_summary_update" on tw_day_summary for update to anon using (true) with check (true);
+
+-- ── Snow removal ──────────────────────────────────────────────────
+-- The Snow removal tab on the timecard books plow time to this code.
+-- It carries job 100810, Madison Co., the way the shop codes carry
+-- theirs, so tw_payroll_lines files the hours under that job with the
+-- truck as the equipment.
+insert into tw_cost_codes (code, name, code_group, active, sort_order, job_number, job_name)
+values ('SNOW', 'Snow Removal — Madison Co.', 'Other', true, 65, '100810.', 'Madison Co. Snow Removal')
+on conflict (code) do update set name = excluded.name, job_number = excluded.job_number,
+  job_name = excluded.job_name, active = true;
