@@ -39,13 +39,18 @@ on conflict (code) do update set
   sort_order = excluded.sort_order;
 
 
--- The twelve service programs the PM due board is built from. Intervals
--- are miles, months, or both — a program needs at least one.
+-- The service programs the PM due board is built from. Intervals are
+-- miles, months, or both — a program needs at least one.
+--
+-- Oil, fuel filters and air filter were three programs. The shop does
+-- all three on one visit and calls it the 15K service, so they were
+-- folded into one (December 2026): the oil program became "15K service"
+-- and the other two are kept, turned off, so their ids still resolve.
 insert into tw_pm_programs (id, name, category, interval_miles, interval_months, lead_miles, lead_days, est_hours, applies_to, active, sort_order) values
-  ('c8659758-9465-4a46-9622-8c83f1a54e7a', 'Engine oil & filter', 'Engine', 15000, null, 1500, null, 2, null, true, 10),
+  ('c8659758-9465-4a46-9622-8c83f1a54e7a', '15K service', 'Engine', 15000, null, 1500, null, 3, null, true, 10),
   ('75319dc9-2826-4bb5-b222-28b34654d2f1', 'Chassis lube / grease', 'Chassis', 5000, null, 500, null, 1, null, true, 20),
-  ('e314fc9a-feac-4340-adf4-742939c67761', 'Fuel filters', 'Engine', 15000, null, 1500, null, 1, null, true, 30),
-  ('2e229434-0186-4bfb-9d49-cb7f4f0247ec', 'Air filter', 'Engine', 30000, null, 3000, null, 0.5, null, true, 40),
+  ('e314fc9a-feac-4340-adf4-742939c67761', 'Fuel filters', 'Engine', 15000, null, 1500, null, 1, null, false, 30),
+  ('2e229434-0186-4bfb-9d49-cb7f4f0247ec', 'Air filter', 'Engine', 30000, null, 3000, null, 0.5, null, false, 40),
   ('b8f0bbbf-19b7-4b9c-92cf-c991febf5d5a', 'Brake inspection & adjust', 'Brakes', 10000, 6, 1000, 21, 2.5, null, true, 50),
   ('4fbd5442-06f5-41c7-9ea9-11d9a346eb7a', 'Tire rotation', 'Tires', 20000, null, 2000, null, 1.5, null, true, 60),
   ('a026e812-e56b-477d-9ff7-46ac3c0c8965', 'Transmission service', 'Drivetrain', 100000, null, 8000, null, 3, null, true, 70),

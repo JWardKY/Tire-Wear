@@ -107,8 +107,8 @@ try {
   /* ── PM ────────────────────────────────────────────────────── */
   const programs = await shop.listPrograms();
   is(programs.length, 12, "12 PM programs load");
-  const oil = programs.find((p) => p.name === "Engine oil & filter");
-  truthy(oil, "the oil change program is there");
+  const oil = programs.find((p) => p.name === "15K service");
+  truthy(oil, "the 15K service program is there");
 
   let mine = (await shop.listPmForVehicle(truck.id)).find((r) => r.programId === oil.id);
   is(mine.level, "nobaseline", "no service recorded reads as 'no baseline', not overdue");

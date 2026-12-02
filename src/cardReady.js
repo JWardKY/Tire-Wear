@@ -1,3 +1,5 @@
+import { blocksSave } from "./pmOdo.js";
+
 /* ── Why a card will not save ──────────────────────────────────────
    The rule and the sentence that explains the rule, in one place.
 
@@ -49,6 +51,11 @@ export function whyNotReady(c) {
 
   if (needsPm(c) && !(c.pmPrograms || []).length)
     return "has PM service ticked but no service named";
+
+  /* DT-873's service was saved at 283,625 when the truck read 383,625,
+     and the PM board called it a hundred thousand miles overdue. */
+  if (needsPm(c) && blocksSave(c.pmOdo, c.pmMotive, c.pmOdoOk))
+    return "has an odometer that does not match Motive — check the dash, or confirm it";
 
   return "";
 }

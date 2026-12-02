@@ -6,6 +6,7 @@ import {
 } from "./ui.jsx";
 import * as shop from "./shopData.js";
 import { saySo, sayOffline, tooBig } from "./dbError.js";
+import * as pmOdo from "./pmOdo.js";
 
 /* ── The PM section ───────────────────────────────────────────────
    A program is a service and how often it is due, by miles or by
@@ -74,7 +75,7 @@ export default function PmSection({ who, tab, onBusy }) {
   const [err, setErr] = useState(null);
   const [busy, setBusy] = useState(false);
   const [due, setDue] = useState([]);
-  const [counts, setCounts] = useState({});
+  const [serviced, setServiced] = useState(0);
   const [programs, setPrograms] = useState([]);
   const [vehicles, setVehicles] = useState([]);
   const [recording, setRecording] = useState(null);
@@ -84,12 +85,12 @@ export default function PmSection({ who, tab, onBusy }) {
   const reload = useCallback(async () => {
     const [d, c, p, v] = await Promise.all([
       shop.listPmDue(["over", "soon"]),
-      shop.pmLevelCounts(),
+      shop.pmServicedVehicleIds(),
       shop.listPrograms(),
       shop.listVehicles(),
     ]);
     setDue(d);
-    setCounts(c);
+    setServiced(v.filter((x) => c.has(x.id)).length);
     setPrograms(p);
     setVehicles(v);
   }, []);
@@ -157,7 +158,8 @@ export default function PmSection({ who, tab, onBusy }) {
             onErr={setErr}
             onDelete={(r) => run(() => shop.deleteCompletion(r.id))} />
         ) : (
-          <Board {...{ shown, counts, q, setQ, busy, setRecording }} />
+          <Board {...{ shown, due, q, setQ, busy, setRecording }}
+            units={vehicles.length} unserviced={vehicles.length - serviced} />
         )}
       </div>
 
@@ -175,16 +177,38 @@ export default function PmSection({ who, tab, onBusy }) {
       {recording && (
         <RecordServiceDialog row={recording} programs={programs} vehicles={vehicles} busy={busy}
           onClose={() => setRecording(null)}
-          onSave={async (s) => { await run(() => shop.recordService(s, who)); setRecording(null); }} />
+          onSave={async (s) => { await run(() => shop.recordServicesFromCard(s, who)); setRecording(null); }} />
       )}
     </>
   );
 }
 
-function Board({ shown, counts, q, setQ, busy, setRecording }) {
-  const over = counts.over || 0;
-  const soon = counts.soon || 0;
-  const none = counts.nobaseline || 0;
+/* ── The board, a truck to a row ───────────────────────────────────
+   It was a service to a row, which put DT-873 on the board three times
+   for one visit — oil, fuel filters, air filter — when the shop does all
+   three at once and calls it the 15K service. Those are one service now,
+   and the board is one row per truck: everything due on it, worst first,
+   and one Record that ticks all of it. A truck comes into the bay once;
+   the board should look like that. */
+export function byTruck(rows) {
+  const m = new Map();
+  for (const r of rows) {
+    if (!m.has(r.vehId)) m.set(r.vehId, { vehId: r.vehId, truck: r.truck, odo: r.odo, rows: [] });
+    m.get(r.vehId).rows.push(r);
+  }
+  const out = [...m.values()];
+  out.forEach((t) => {
+    t.rows.sort(byUrgency);
+    t.level = t.rows[0].level;
+  });
+  return out.sort((a, b) => byUrgency(a.rows[0], b.rows[0]));
+}
+
+function Board({ shown, due, unserviced, units, q, setQ, busy, setRecording }) {
+  const over = due.filter((r) => r.level === "over");
+  const soon = due.filter((r) => r.level === "soon");
+  const trucks = byTruck(shown);
+  const nTrucks = (rows) => new Set(rows.map((r) => r.vehId)).size;
 
   return (
     <>
@@ -194,10 +218,12 @@ function Board({ shown, counts, q, setQ, busy, setRecording }) {
         <div>
           <div style={{ fontFamily: FD, fontSize: 22, fontWeight: 700, color: C.green900,
             lineHeight: 1.1 }}>
-            {over} overdue · {soon} due soon
+            {nTrucks(over)} truck{nTrucks(over) === 1 ? "" : "s"} overdue
+            {" · "}{nTrucks(soon)} due soon
           </div>
           <div style={{ fontSize: 12.5, color: C.muted, marginTop: 2 }}>
-            Worked out against each truck's latest odometer reading.
+            {over.length} service{over.length === 1 ? "" : "s"} overdue and {soon.length} coming
+            up, worked out against each truck's latest odometer reading.
           </div>
         </div>
         <div className="flex flex-wrap items-center" style={{ gap: 8 }}>
@@ -207,17 +233,6 @@ function Board({ shown, counts, q, setQ, busy, setRecording }) {
         </div>
       </div>
 
-      {none > 0 && (
-        <div style={{ background: "#FBF7E8", border: `1px solid ${C.watch}44`, borderRadius: 8,
-          padding: "11px 14px", marginBottom: 16, fontSize: 13, color: C.ink, lineHeight: 1.55 }}>
-          <strong>{nf(none)} truck-and-service pairs have no baseline yet.</strong> Nothing can be
-          due until someone records when a service was last done, the same way a tire needs its
-          mount reading before it has a wear rate. Record the last one you know about and the
-          clock starts. The services themselves live on the <strong>Programs</strong> tab, where
-          you can add one or turn one off.
-        </div>
-      )}
-
       {shown.length === 0 ? (
         <div style={{ background: C.card, border: `1px solid ${C.line}`, borderRadius: 8, padding: 28 }}>
           <div style={{ fontFamily: FD, fontSize: 22, fontWeight: 700, color: C.green900 }}>
@@ -226,7 +241,7 @@ function Board({ shown, counts, q, setQ, busy, setRecording }) {
           <p style={{ fontSize: 14, color: C.muted, marginTop: 6, maxWidth: 620, lineHeight: 1.55 }}>
             {q
               ? "Try a truck number or the name of a service."
-              : "No truck is inside the warning window on any program that has a baseline."}
+              : "No truck is inside the warning window on any service it has a record for."}
           </p>
         </div>
       ) : (
@@ -236,45 +251,42 @@ function Board({ shown, counts, q, setQ, busy, setRecording }) {
             <SectionLabel noMargin>Due now</SectionLabel>
           </div>
           <div style={{ overflowX: "auto" }}>
-            <table style={{ width: "100%", borderCollapse: "collapse", minWidth: 860 }}>
+            <table style={{ width: "100%", borderCollapse: "collapse", minWidth: 760 }}>
               <thead>
                 <tr>
-                  {["Truck", "Service", "Category", "Last done", "Odometer", "Due", "Status", ""]
-                    .map((h, i) => (
-                      <th key={h || i} style={{ ...th, textAlign: i === 4 ? "right" : "left" }}>{h}</th>
-                    ))}
+                  {["Truck", "What is due", "Odometer", "Status", ""].map((h, i) => (
+                    <th key={h || i} style={{ ...th, textAlign: i === 2 ? "right" : "left" }}>{h}</th>
+                  ))}
                 </tr>
               </thead>
               <tbody>
-                {shown.map((r) => (
-                  <tr key={`${r.vehId}|${r.programId}`} style={{ borderTop: `1px solid ${C.lineSoft}` }}>
-                    <td style={{ ...td, fontFamily: FM, fontWeight: 600 }}>{r.truck}</td>
-                    <td style={td}>{r.program}</td>
-                    <td style={{ ...td, color: C.muted }}>{r.category}</td>
-                    <td style={{ ...td, color: C.muted, whiteSpace: "nowrap" }}>
-                      {r.lastDate ? fmtDate(r.lastDate) : "—"}
-                      {r.lastOdo != null && (
-                        <span style={{ fontFamily: FM, fontSize: 11 }}> · {nf(r.lastOdo)}</span>
-                      )}
-                      {/* What the dash said last time. Shown so the
-                          reading is not write-only — nothing comes due
-                          on it yet. */}
-                      {r.lastEngineHours != null && (
-                        <span style={{ fontFamily: FM, fontSize: 11 }}>
-                          {" · "}{nf(r.lastEngineHours, 1)} hr
-                        </span>
-                      )}
+                {trucks.map((t) => (
+                  <tr key={t.vehId} style={{ borderTop: `1px solid ${C.lineSoft}`, verticalAlign: "top" }}>
+                    <td style={{ ...td, fontFamily: FM, fontWeight: 600 }}>{t.truck}</td>
+                    <td style={td}>
+                      {t.rows.map((r) => (
+                        <div key={r.programId} style={{ marginBottom: 6 }}>
+                          <span style={{ fontWeight: 600 }}>{r.program}</span>
+                          <span style={{ fontFamily: FM, fontSize: 12.5, marginLeft: 8,
+                            color: r.level === "over" ? C.pull : C.watch }}>
+                            {trigger(r)}
+                          </span>
+                          <div style={{ fontSize: 11.5, color: C.muted }}>
+                            last {r.lastDate ? fmtDate(r.lastDate) : "—"}
+                            {r.lastOdo != null && <span style={{ fontFamily: FM }}> at {nf(r.lastOdo)}</span>}
+                            {r.lastBy && <> · {r.lastBy}</>}
+                          </div>
+                        </div>
+                      ))}
                     </td>
                     <td style={{ ...td, ...tdNum, color: C.muted }}>
-                      {r.odo != null ? nf(r.odo) : "—"}
+                      {t.odo != null ? nf(t.odo) : "—"}
                     </td>
-                    <td style={{ ...td, fontFamily: FM, fontSize: 12.5,
-                      color: r.level === "over" ? C.pull : C.ink, whiteSpace: "nowrap" }}>
-                      {trigger(r)}
-                    </td>
-                    <td style={td}><LevelPill level={r.level} /></td>
+                    <td style={td}><LevelPill level={t.level} /></td>
                     <td style={{ ...td, textAlign: "right" }}>
-                      <button disabled={busy} onClick={() => setRecording(r)}
+                      <button disabled={busy}
+                        onClick={() => setRecording({ vehId: t.vehId, truck: t.truck,
+                          programIds: t.rows.map((r) => r.programId) })}
                         className="text-link" style={{ ...linkBtn, fontSize: 12.5 }}>
                         Record
                       </button>
@@ -285,6 +297,15 @@ function Board({ shown, counts, q, setQ, busy, setRecording }) {
             </table>
           </div>
         </div>
+      )}
+
+      {unserviced > 0 && (
+        <p style={{ fontSize: 12.5, color: C.muted, lineHeight: 1.55, margin: "14px 2px 0",
+          maxWidth: 900 }}>
+          {nf(unserviced)} of {nf(units)} units have never had a service recorded, so nothing
+          can come due on them yet. The clock starts the first time one is recorded — from a
+          mechanic's timecard, or with <b>Record a service</b>.
+        </p>
       )}
     </>
   );
@@ -673,63 +694,107 @@ function ProgramDialog({ p, busy, onClose, onSave }) {
   );
 }
 
+/* ── Recording a service ───────────────────────────────────────────
+   Several at once, because that is how they are done: the 15K service
+   and a grease on the same visit is one trip into the bay. From the
+   board it opens on the truck with everything due on it ticked.
+
+   The odometer is checked against Motive the same way the timecard's
+   is (pmOdo.js), and left blank it takes Motive's reading — a mileage
+   service recorded without one can only ever come due by date. */
 function RecordServiceDialog({ row, programs, vehicles, busy, onClose, onSave }) {
-  const preset = row && row.vehId;
+  const preset = !!row?.vehId;
   const [f, setF] = useState({
     vehId: row?.vehId || "",
-    programId: row?.programId || "",
+    programIds: row?.programIds || [],
     date: todayISO(),
-    odo: row?.odo != null ? String(row.odo) : "",
+    odo: "",
+    odoOk: "",
     engineHours: "",
-    hours: row?.estHours != null ? String(row.estHours) : "",
+    hours: "",
     note: "",
   });
   const set = (k) => (e) => setF((p) => ({ ...p, [k]: e.target.value }));
-  const prog = programs.find((p) => p.id === f.programId);
+  const veh = vehicles.find((v) => v.id === f.vehId);
+  const mine = programs.filter((p) => p.active
+    && (!p.appliesTo || !veh?.div || p.appliesTo === veh.div));
+  const picked = mine.filter((p) => f.programIds.includes(p.id));
+  const toggle = (id) => setF((p) => ({ ...p, programIds: p.programIds.includes(id)
+    ? p.programIds.filter((x) => x !== id) : [...p.programIds, id] }));
+
+  const [motive, setMotive] = useState(null);
+  useEffect(() => {
+    let live = true;
+    setMotive(null);
+    if (f.vehId && f.date) {
+      shop.meterOn(f.vehId, f.date).then((m) => { if (live) setMotive(m?.odo ?? null); })
+        .catch(() => {});
+    }
+    return () => { live = false; };
+  }, [f.vehId, f.date]);
+
+  const odo = pmOdo.checkOdo(f.odo, motive);
+  const blocked = pmOdo.blocksSave(f.odo, motive, f.odoOk);
+  const needOdo = picked.some((p) => p.miles) && !String(f.odo).trim() && motive == null;
 
   /* Caught here, where the person is still looking at the box, rather
      than by the database three screens later in its own language. */
   const wrong = tooBig(f.hours, { label: "Labour hours", max: 999.99 })
     || tooBig(f.engineHours, { label: "Engine hours", max: 999999.9, decimals: 1 })
     || tooBig(f.odo, { label: "Odometer", max: 9999999, decimals: 0 });
-  const ok = f.vehId && f.programId && f.date && !wrong;
+  const ok = f.vehId && picked.length && f.date && !wrong && !blocked;
 
   return (
     <Modal title="Record a service"
-      sub={preset ? `${row.truck} · ${row.program}` : "Log a completed PM service"}
-      onClose={onClose} width={560}>
+      sub={preset ? row.truck : "Log a completed PM service"}
+      onClose={onClose} width={600}>
       <div className="grid gap-3" style={{ gridTemplateColumns: "1fr 1fr" }}>
-        <Field label="Truck">
-          <select value={f.vehId} onChange={set("vehId")} style={inp} disabled={!!preset}>
-            <option value="">Choose a truck…</option>
-            {vehicles.map((v) => (
-              <option key={v.id} value={v.id}>{v.num} — {v.make} {v.model}</option>
-            ))}
-          </select>
-        </Field>
-        <Field label="Service">
-          <select value={f.programId} onChange={set("programId")} style={inp} disabled={!!preset}>
-            <option value="">Choose a service…</option>
-            {programs.filter((p) => p.active).map((p) => (
-              <option key={p.id} value={p.id}>{p.name}</option>
-            ))}
-          </select>
-        </Field>
+        {!preset && (
+          <div style={{ gridColumn: "1 / -1" }}>
+            <Field label="Truck">
+              <select value={f.vehId} onChange={set("vehId")} style={inp}>
+                <option value="">Choose a truck…</option>
+                {vehicles.map((v) => (
+                  <option key={v.id} value={v.id}>{v.num} — {v.make} {v.model}</option>
+                ))}
+              </select>
+            </Field>
+          </div>
+        )}
+        <div style={{ gridColumn: "1 / -1" }}>
+          <div style={{ fontFamily: FD, fontSize: 11.5, fontWeight: 600, letterSpacing: "0.09em",
+            textTransform: "uppercase", color: C.muted, marginBottom: 6 }}>
+            Services done — tick every one
+          </div>
+          <div className="flex flex-wrap" style={{ gap: 6 }}>
+            {mine.map((p) => {
+              const on = f.programIds.includes(p.id);
+              return (
+                <button key={p.id} onClick={() => toggle(p.id)}
+                  style={{ fontFamily: FD, fontSize: 12.5, fontWeight: 600, letterSpacing: "0.03em",
+                    padding: "6px 11px", borderRadius: 999, cursor: "pointer",
+                    border: `1px solid ${on ? C.green700 : C.line}`,
+                    background: on ? C.green700 : "#fff", color: on ? "#fff" : C.ink }}>
+                  {p.name}
+                </button>
+              );
+            })}
+          </div>
+        </div>
         <Field label="Date done">
           <input type="date" value={f.date} onChange={set("date")} style={inp} />
         </Field>
         <Field label="Odometer">
-          <input type="number" min="0" value={f.odo} onChange={set("odo")}
-            placeholder={prog?.miles ? "needed for mileage services" : "optional"}
-            style={{ ...inp, fontFamily: FM }} />
+          <input type="number" min="0" value={f.odo}
+            onChange={(e) => setF((p) => ({ ...p, odo: e.target.value }))}
+            placeholder={motive != null ? `Motive: ${nf(motive)}`
+              : needOdo ? "needed for mileage services" : "optional"}
+            style={{ ...inp, fontFamily: FM,
+              borderColor: blocked ? C.pull : needOdo ? C.watch : C.line }} />
         </Field>
         {/* Two numbers that both used to be called "Hours". The meter
             reading sits next to the odometer because that is where the
-            eye looks for it — the pair is what you read off the dash —
-            and the labour figure is named for what it is. A single
-            "Hours" box under "Odometer" got read as the meter, which is
-            the reasonable reading, and the database answered with
-            "numeric field overflow". */}
+            eye looks for it, and the labour figure is named for what it is. */}
         <Field label="Engine hours">
           <input type="number" step="0.1" min="0" value={f.engineHours}
             onChange={set("engineHours")} placeholder="off the dash — optional"
@@ -747,33 +812,57 @@ function RecordServiceDialog({ row, programs, vehicles, busy, onClose, onSave })
         </div>
       </div>
 
-      {prog?.miles && !f.odo && (
-        <p style={{ fontSize: 12.5, color: C.watch, marginTop: 12, lineHeight: 1.5, fontWeight: 600 }}>
-          {prog.name} comes due every {nf(prog.miles)} miles. Without an odometer reading this
-          service will have no mileage baseline, so it can only ever come due by date.
+      {motive != null && !String(f.odo).trim() && (
+        <p style={{ fontSize: 12.5, color: C.muted, marginTop: 10, lineHeight: 1.5 }}>
+          Left blank, this is recorded at Motive's {nf(motive)} for that day.
+        </p>
+      )}
+
+      {odo.state === "far" && (
+        <div style={{ fontSize: 12.5, marginTop: 10, lineHeight: 1.5, padding: "8px 10px",
+          borderRadius: 6, fontWeight: 600,
+          background: blocked ? "#FDECEA" : C.paper, color: blocked ? C.pull : C.muted,
+          border: `1px solid ${blocked ? C.pull + "55" : C.line}` }}>
+          {pmOdo.sayFar(f.odo, motive)}
+          {blocked && (
+            <div className="flex flex-wrap" style={{ gap: 12, marginTop: 6 }}>
+              <button onClick={() => setF((p) => ({ ...p, odo: String(motive), odoOk: "" }))}
+                className="text-link" style={{ ...linkBtn, fontSize: 12.5 }}>
+                Use {nf(motive)}
+              </button>
+              <button onClick={() => setF((p) => ({ ...p, odoOk: String(odo.diff + motive) }))}
+                className="text-link" style={{ ...linkBtn, fontSize: 12.5, color: C.muted }}>
+                The dash says {nf(odo.diff + motive)}
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {needOdo && (
+        <p style={{ fontSize: 12.5, color: C.watch, marginTop: 10, lineHeight: 1.5, fontWeight: 600 }}>
+          Motive has no reading for this unit that day. Without an odometer the mileage
+          services can only ever come due by date.
         </p>
       )}
 
       {wrong && (
-        <p style={{ fontSize: 13, color: C.pull, fontWeight: 700, marginTop: 12 }}>
-          {wrong}
-        </p>
+        <p style={{ fontSize: 13, color: C.pull, fontWeight: 700, marginTop: 10 }}>{wrong}</p>
       )}
 
-      <p style={{ fontSize: 12, color: C.muted, marginTop: 12, lineHeight: 1.5 }}>
-        <b>Engine hours</b> is the meter reading off the dash. <b>Labour hours</b> is how
-        long this service took somebody. Neither is required, and nothing comes due on
-        engine hours yet — the readings are being kept so they are there when it does.
-      </p>
-
-      <p style={{ fontSize: 12, color: C.muted, marginTop: 8, lineHeight: 1.5 }}>
-        This becomes the baseline the next one counts from. Recording an older service you know
-        about is the way to start the clock on a truck that has never been logged.
+      <p style={{ fontSize: 12, color: C.muted, marginTop: 10, lineHeight: 1.5 }}>
+        Each service ticked starts its clock again from this date and mileage. Recording an
+        older one you know about is how a unit that has never been logged gets on the board.
       </p>
 
       <div className="flex justify-end mt-4" style={{ gap: 8 }}>
         <Btn tone="ghost" onClick={onClose}>Cancel</Btn>
-        <Btn disabled={busy || !ok} onClick={() => onSave(f)}>Record service</Btn>
+        <Btn disabled={busy || !ok} onClick={() => onSave({
+          vehId: f.vehId, programIds: f.programIds.filter((id) => mine.some((p) => p.id === id)),
+          date: f.date, odo: f.odo, engineHours: f.engineHours, hours: f.hours, note: f.note,
+        })}>
+          {picked.length > 1 ? `Record ${picked.length} services` : "Record service"}
+        </Btn>
       </div>
     </Modal>
   );

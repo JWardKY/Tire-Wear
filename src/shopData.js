@@ -301,6 +301,14 @@ export async function listPmForVehicle(vehicleId) {
   return data.map(toDue);
 }
 
+/* Which units have ever had a service recorded. Everything else has no
+   clock on anything, which the board says once, in units, rather than
+   as three thousand truck-and-service pairs. */
+export async function pmServicedVehicleIds() {
+  const rows = await fetchAll("tw_pm_completions", "vehicle_id", "vehicle_id");
+  return new Set(rows.map((r) => r.vehicle_id));
+}
+
 export async function pmLevelCounts() {
   const levels = ["over", "soon", "ok", "nobaseline"];
   const out = {};
@@ -318,12 +326,16 @@ export async function pmLevelCounts() {
 }
 
 export async function recordService(s, who) {
+  /* Blank takes Motive's reading for that day, for the reason given on
+     recordServicesFromCard below. */
+  const typed = s.odo === "" || s.odo == null ? null : Number(String(s.odo).replace(/,/g, ""));
+  const odo = typed != null ? typed : ((await meterOn(s.vehId, s.date))?.odo ?? null);
   check(
     await supabase.from("tw_pm_completions").insert({
       vehicle_id: s.vehId,
       program_id: s.programId,
       done_date: s.date,
-      done_odometer: s.odo === "" || s.odo == null ? null : Number(s.odo),
+      done_odometer: odo,
       done_by: who,
       /* Two different numbers that both read as "hours". This one is
          how long the job took; engine_hours is what the dash said. */
@@ -351,13 +363,42 @@ export async function recordService(s, who) {
    completion. A mechanic standing at the dash reading the number is the
    best meter reading the system is going to get, and throwing it away
    after using it once would be daft. */
+/* ── What Motive said the truck read that day ──────────────────────
+   The reading the odometer box is checked against, and the one used
+   when the box is left blank. Motive's own readings first; a reading a
+   mechanic typed is only used when Motive has nothing near the date,
+   because a typed one is exactly what is being checked. A week either
+   side, nearest first — further out than that and the truck has run too
+   far for it to mean anything. */
+export async function meterOn(vehId, date) {
+  if (!vehId || !date) return null;
+  const day = (d, n) => new Date(Date.parse(d + "T12:00:00Z") + n * 86400000)
+    .toISOString().slice(0, 10);
+  const { data, error } = await supabase.from("tw_odometer_log")
+    .select("reading_date,odometer,source")
+    .eq("vehicle_id", vehId)
+    .gte("reading_date", day(date, -7))
+    .lte("reading_date", day(date, 2));
+  if (error) throw error;
+  const gap = (r) => Math.abs(Date.parse(r.reading_date) - Date.parse(date));
+  const best = (data || [])
+    .filter((r) => r.odometer != null)
+    .sort((a, b) => (a.source === "manual") - (b.source === "manual") || gap(a) - gap(b))[0];
+  return best ? { odo: Number(best.odometer), date: best.reading_date, source: best.source } : null;
+}
+
 export async function recordServicesFromCard(
   { vehId, programIds, date, odo, engineHours, hours, note }, who
 ) {
   const ids = [...new Set((programIds || []).filter(Boolean))];
   if (!vehId || !ids.length) return 0;
 
-  const odoNum = odo === "" || odo == null ? null : Number(odo);
+  /* Left blank, the service still gets a mileage: Motive's for that day.
+     Without one a mileage service can only ever come due by date, and
+     seven of the services already on the board were stuck like that. */
+  const typed = odo === "" || odo == null ? null : Number(String(odo).replace(/,/g, ""));
+  const motive = (await meterOn(vehId, date))?.odo ?? null;
+  const odoNum = typed != null ? typed : motive;
   check(
     await supabase.from("tw_pm_completions").insert(ids.map((programId) => ({
       vehicle_id: vehId,
@@ -372,12 +413,16 @@ export async function recordServicesFromCard(
          note says it covered more than one. */
       hours: hours === "" || hours == null ? null : Number(hours),
       done_by: who,
-      note: [note, ids.length > 1 ? `one of ${ids.length} services on this card` : null]
+      note: [note, ids.length > 1 ? `one of ${ids.length} services done together` : null]
         .filter(Boolean).join(" · ") || null,
     })))
   );
 
-  if (odoNum != null) await logOdometer(vehId, date, odoNum, who);
+  /* Only a number somebody read off the dash goes into the log, and
+     only when it says something Motive did not. Motive's own reading
+     written back as a "manual" one — which is what "Use 383,425" puts in
+     the box — would be a copy of a row the log already has. */
+  if (typed != null && typed !== motive) await logOdometer(vehId, date, typed, who);
   return ids.length;
 }
 
