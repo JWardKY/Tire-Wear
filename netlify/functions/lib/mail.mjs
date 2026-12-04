@@ -58,7 +58,7 @@ async function token() {
 /* to: array of addresses. Returns nothing on success and throws with
    whatever Graph said on failure, so the caller can log it against the
    run rather than swallowing it. */
-export async function sendMail({ to, subject, html }) {
+export async function sendMail({ to, cc, replyTo, subject, html }) {
   if (!configured()) throw new Error("Graph mail is not configured.");
   const recipients = (to || []).filter(Boolean);
   if (!recipients.length) return { skipped: "no recipients" };
@@ -73,6 +73,12 @@ export async function sendMail({ to, subject, html }) {
         subject,
         body: { contentType: "HTML", content: html },
         toRecipients: recipients.map((a) => ({ emailAddress: { address: a } })),
+        /* Optional, for the purchase orders: the vendor's copy-to list,
+           and replies going to whoever placed the order rather than to
+           the shared mailbox it was sent from. */
+        ...((cc || []).filter(Boolean).length
+          ? { ccRecipients: cc.filter(Boolean).map((a) => ({ emailAddress: { address: a } })) } : {}),
+        ...(replyTo ? { replyTo: [{ emailAddress: { address: replyTo } }] } : {}),
       },
       /* Kept in the sender's Sent Items. If nobody ever gets an alert,
          the first question is whether it was sent at all, and this is
