@@ -53,6 +53,18 @@ export async function readPhoto(wo, photo) {
   return r.slip;
 }
 
+/* The slip's id, made once per scan. crypto.randomUUID needs https,
+   which the site and localhost both are; the fallback is for anything
+   older. */
+export function newSlipId() {
+  if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
+  const b = new Uint8Array(16);
+  globalThis.crypto.getRandomValues(b);
+  b[6] = (b[6] & 0x0f) | 0x40; b[8] = (b[8] & 0x3f) | 0x80;
+  const h = [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+}
+
 const safe = (s) => String(s || "").replace(/[^A-Za-z0-9-]+/g, "_").slice(0, 40);
 
 export async function uploadPhoto(wo, blob) {

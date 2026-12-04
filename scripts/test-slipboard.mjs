@@ -32,7 +32,15 @@ const rows = {
     state: "done", assigned_to: null, assigned_name: null, assigned_at: null, started_at: null,
     completed_at: "2026-12-02T15:00:00Z", completed_by: "Sam Testmechanic", completion_note: "Gasket",
     created_by: "Sam", created_at: "2026-12-01T15:00:00Z", updated_at: "2026-12-01T15:00:00Z",
-    hold_reason: null, hold_since: null }],
+    hold_reason: null, hold_since: null },
+    ...[["WO-26-0201", "open", null], ["WO-26-0202", "in progress", null],
+        ["WO-26-0203", "open", "Waiting on a part"], ["WO-26-0204", "cancelled", null]]
+      .map(([wo, state, hold], i) => ({ id: `w${i + 2}`, wo_number: wo, kind: "other",
+        source_key: `manual:w${i + 2}`, vehicle_id: "v1807", unit_number: "DT-1807", title: `Job ${wo}`,
+        detail: null, priority: "normal", state, assigned_to: null, assigned_name: null, assigned_at: null,
+        started_at: state === "in progress" ? "2026-12-03T13:00:00Z" : null, completed_at: null,
+        completed_by: null, completion_note: null, created_by: "Sam", created_at: "2026-12-03T12:00:00Z",
+        updated_at: "2026-12-03T12:00:00Z", hold_reason: hold, hold_since: hold ? "2026-12-03T14:00:00Z" : null }))],
   tw_work_order_crew: [],
   tw_parts: [], tw_part_txns: [],
   tw_parts_reorder: [
@@ -80,6 +88,15 @@ const ctx = await browser.newContext({ ...devices["iPad (gen 7)"] });
 await ctx.addInitScript(new Function(`localStorage.setItem("tirewear:who", ${JSON.stringify(WHO)});`));
 const { writes } = await fakeRest(ctx, { rows, rpc: { tw_apply_slip: () => ({ ok: true, id: "s1", lines: 2 }) } });
 
+/* ADD's first try is lost on the way (shop Wi-Fi); the second goes
+   through. Both are kept, to check they are the same slip. */
+const tries = [];
+await ctx.route("**/rest/v1/rpc/tw_apply_slip", async (route) => {
+  tries.push(JSON.parse(route.request().postData() || "{}").p);
+  if (tries.length === 1) return route.abort("connectionreset");
+  return route.fallback();
+});
+
 const reads = [];
 await ctx.route("**/.netlify/functions/slip-read", async (route) => {
   reads.push(JSON.parse(route.request().postData() || "{}"));
@@ -103,6 +120,35 @@ await page.goto(URL_, { waitUntil: "domcontentloaded" });
 await page.waitForTimeout(1200);
 await page.getByRole("button", { name: "Work orders", exact: true }).first().click();
 await page.waitForTimeout(800);
+console.log("── on every order that is not cancelled ──");
+const row = (wo) => page.locator("tr").filter({ hasText: wo });
+const filterBy = (v) => page.locator("select").filter({ hasText: "Everything" }).first().selectOption(v);
+await filterBy("all");
+await page.waitForTimeout(1000);
+for (const [wo, what] of [["WO-26-0201", "open"], ["WO-26-0202", "in progress"],
+                          ["WO-26-0203", "on hold"], ["WO-26-0199", "done"]]) {
+  ok(`the board row has SCAN SLIP — ${what}`,
+    (await row(wo).getByRole("button", { name: "SCAN SLIP", exact: true }).count()) === 1);
+  await btn(wo).first().click();
+  await page.waitForTimeout(800);
+  ok(`…and so does its page`, (await btn("SCAN A SLIP").count()) === 1);
+  await btn("← ALL WORK ORDERS").click();
+  await page.waitForTimeout(600);
+}
+ok("a cancelled order has neither",
+  (await row("WO-26-0204").getByRole("button", { name: "SCAN SLIP", exact: true }).count()) === 0);
+await btn("WO-26-0204").first().click();
+await page.waitForTimeout(800);
+ok("…on its page either", (await btn("SCAN A SLIP").count()) === 0);
+await btn("← ALL WORK ORDERS").click();
+await page.waitForTimeout(600);
+await row("WO-26-0202").getByRole("button", { name: "SCAN SLIP", exact: true }).click();
+await page.waitForTimeout(400);
+ok("SCAN SLIP on the board row opens the camera for that order",
+  (await btn("TAKE A PHOTO").count()) === 1 && /WO-26-0202/.test(await body()));
+await btn("CANCEL").click().catch(() => {});
+await page.waitForTimeout(400);
+
 /* A finished order: the invoice arrives after the job is closed. */
 await page.locator("select").filter({ hasText: "Everything" }).first().selectOption("done");
 await page.waitForTimeout(1000);
@@ -155,6 +201,17 @@ ok("the dialog fits", wide <= 1, `${wide}px too wide`);
 
 await btn("ADD 3 TO WO-26-0199").click();
 await page.waitForTimeout(1500);
+
+console.log("\n── the reply is lost; ADD again ──");
+ok("the first try did not get through, and it says so",
+  tries.length === 1 && !writes.some((w) => w.rpc === "tw_apply_slip")
+  && (await btn("ADD 3 TO WO-26-0199").count()) === 1);
+await btn("ADD 3 TO WO-26-0199").click();
+await page.waitForTimeout(1500);
+ok("the second try is the same slip, so the database books it once",
+  tries.length === 2 && /^[0-9a-f-]{36}$/.test(tries[0]?.id || "") && tries[1]?.id === tries[0]?.id,
+  JSON.stringify(tries.map((t) => t?.id)));
+ok("…with the same photo, stored once", uploads.length === 1 && tries[1]?.photo_path === tries[0]?.photo_path);
 
 console.log("\n── booking it ──");
 const call = writes.find((w) => w.rpc === "tw_apply_slip");

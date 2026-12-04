@@ -116,8 +116,10 @@ export function whyNot(line, shop) {
 }
 
 /* What tw_apply_slip is sent: only the ticked lines, in the shape the
-   database function reads. */
-export function toApply(plan, { wo, vehId, vendor, slip, shop, source, photoPath, who }) {
+   database function reads. `id` is the slip's own id, made once when the
+   scan opens: sent again on a retry, the database finds the slip already
+   in and books nothing twice. */
+export function toApply(plan, { id, wo, vehId, vendor, slip, shop, source, photoPath, who }) {
   const lines = plan.lines.filter((l) => l.include).map((l) => ({
     part_id: l.part?.id || null,
     part_number: l.part ? l.part.num : String(l.partNumber).trim(),
@@ -129,6 +131,7 @@ export function toApply(plan, { wo, vehId, vendor, slip, shop, source, photoPath
     shop: l.part ? l.part.shop : shop,
   }));
   return {
+    id: id || null,
     work_order: wo,
     vehicle_id: vehId || null,
     vendor_id: vendor?.id || null,

@@ -175,13 +175,14 @@ console.log("\nwhat is ticked for the person:");
   ok("an unticked line is never in the way", whyNot(core, "") === "");
   ok("no quantity, no booking", whyNot({ ...filter, qty: "" }, "Main") !== "");
 
-  const p = toApply(plan, { wo: "WO-26-0112", vehId: "veh", vendor: plan.vendor, slip, shop: "Main",
+  const p = toApply(plan, { id: "slip-1", wo: "WO-26-0112", vehId: "veh", vendor: plan.vendor, slip, shop: "Main",
     source: "slip", photoPath: "x.jpg", who: "a@theallen.com" });
   ok("only ticked lines are sent", p.lines.length === 2, p.lines);
   ok("a matched line carries its part", p.lines[0].part_id === "a" && p.lines[0].part_number === "LF3000");
   ok("a new line carries its number and shop", p.lines[1].part_id === null && p.lines[1].part_number === "BAT 31" && p.lines[1].shop === "Main");
   ok("the catalog cost is not changed unless asked", p.lines.every((l) => !l.update_cost));
   ok("where it came from is on every line", p.lines.every((l) => l.source === "slip"));
+  ok("the slip's own id goes with it, so a retry books nothing twice", p.id === "slip-1");
   ok("the slip itself goes with it", p.doc_number === "4471-221" && p.vendor_id === "v1" && p.photo_path === "x.jpg");
 }
 

@@ -40,6 +40,13 @@ export default function SlipScanDialog({ w, who, onClose, onDone }) {
   const [busy, setBusy] = useState(false);
   const camera = useRef(null);
   const library = useRef(null);
+  /* One id for this slip, however many times ADD is pressed: if the
+     reply is lost on shop Wi-Fi and they press it again, the database
+     sees the same slip and books nothing twice. */
+  const slipId = useRef(null);
+  if (!slipId.current) slipId.current = slips.newSlipId();
+  /* The photo already stored, so a retry does not store it again. */
+  const stored = useRef({ blob: null, path: "" });
 
   /* The catalog and vendors load while they are taking the picture. */
   useEffect(() => {
@@ -111,9 +118,12 @@ export default function SlipScanDialog({ w, who, onClose, onDone }) {
   const save = async () => {
     setErr(""); setBusy(true);
     try {
-      const path = await slips.uploadPhoto(w.wo, photo.blob);
+      if (stored.current.blob !== photo.blob) {
+        stored.current = { blob: photo.blob, path: await slips.uploadPhoto(w.wo, photo.blob) };
+      }
       const payload = toApply(plan, {
-        wo: w.wo, vehId: w.vehId, vendor, slip, shop, source, photoPath: path, who,
+        id: slipId.current, wo: w.wo, vehId: w.vehId, vendor, slip, shop, source,
+        photoPath: stored.current.path, who,
       });
       await slips.applySlip(payload);
       onDone();

@@ -420,6 +420,12 @@ whole slip in one statement: new parts, receipts, issues and the `tw_slips` reco
 together or not at all. The photo goes to a private Storage bucket, `slips`, first, and
 the order's page lists its slips with a link to the photo (a ten-minute signed link).
 
+**Pressing ADD twice books it once.** The scan makes the slip's id when it opens and
+sends it with ADD. `tw_apply_slip` writes the slip row first, under that id, and if it is
+already there — the reply was lost on shop Wi-Fi and ADD was pressed again — it answers
+`duplicate: true` and moves no stock. A retry also reuses the photo already stored. The
+truck the parts go against is the work order's, not whatever the phone sent.
+
 **Nothing is issued from the photo itself.** A crumpled or handwritten slip can be
 misread, so the screen says in words what to check:
 
@@ -452,9 +458,9 @@ the order.
 
 **Setting it up.** Three things, all one-time:
 
-1. Run the new section at the bottom of `schema-shop.sql` (the `tw_slips` table, the
-   `slips` bucket and its policies, `tw_apply_slip`) in the live project. Until it is,
-   reading works but ADD fails, and the order page simply shows no slips.
+1. ~~Run the new section at the bottom of `schema-shop.sql` (the `tw_slips` table, the
+   `slips` bucket and its policies, `tw_apply_slip`) in the live project.~~ Done
+   12/04/2026.
 2. Set **`ANTHROPIC_API_KEY`** in Netlify's environment variables (scope: Functions) —
    a key from an Allen account on the Claude Console. Without it the button answers that
    reading slips is not switched on yet. If instead the site uses Netlify's AI Gateway,
