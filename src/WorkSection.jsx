@@ -6,6 +6,7 @@ import * as setup from "./setupData.js";
 import * as parts from "./partsData.js";
 import { sayOffline } from "./dbError.js";
 import { packet } from "./workOrderPage.js";
+import SlipScanDialog, { SlipsOnOrder } from "./SlipScan.jsx";
 import { actionsFor, isClosed, formOf, whyNotSaveable, changesOf, sayChanges, PRIORITIES,
   whyNotCancelled, netParts, correctionOf, whyNotFixed } from "./workOrderEdit.js";
 
@@ -68,6 +69,8 @@ function Orders({ who, run, setErr, focusWo, onClearFocus }) {
   const [closing, setClosing] = useState(null);
   const [creating, setCreating] = useState(false);
   const [issuing, setIssuing] = useState(null);
+  /* The order a slip is being photographed onto. */
+  const [scanning, setScanning] = useState(null);
   /* The order-page dialogs: edit, hold, cancel, reopen. */
   const [editing, setEditing] = useState(null);
   const [holding, setHolding] = useState(null);
@@ -154,6 +157,16 @@ function Orders({ who, run, setErr, focusWo, onClearFocus }) {
           }} />
       )}
 
+      {scanning && (
+        <SlipScanDialog w={scanning} who={who}
+          onClose={() => setScanning(null)}
+          onDone={() => {
+            setOpen(scanning.id);
+            setLinesNonce((n) => n + 1);
+            setScanning(null);
+          }} />
+      )}
+
       {closing && (
         <CloseDialog w={closing} onClose={() => setClosing(null)}
           onDone={(note) => run(async () => {
@@ -223,6 +236,7 @@ function Orders({ who, run, setErr, focusWo, onClearFocus }) {
           roster={roster} run={run} reload={load}
           onBack={() => setOpen(null)}
           onIssue={() => setIssuing(reading)}
+          onScan={() => setScanning(reading)}
           onClose={() => setClosing(reading)}
           onEdit={() => setEditing(reading)}
           onHold={() => setHolding(reading)}
@@ -311,7 +325,11 @@ function Orders({ who, run, setErr, focusWo, onClearFocus }) {
                   {/* Parts stay open on a finished order: the invoice
                       usually arrives after the job is closed. */}
                   {actionsFor(w).parts && (
-                    <Btn tone="ghost" onClick={() => setIssuing(w)}>PARTS</Btn>
+                    <>
+                      <Btn tone="ghost" onClick={() => setIssuing(w)}>PARTS</Btn>
+                      {" "}
+                      <Btn tone="ghost" onClick={() => setScanning(w)}>SCAN SLIP</Btn>
+                    </>
                   )}
                   {!isClosed(w) && (
                     <>
@@ -647,7 +665,7 @@ function IssuePartsDialog({ w, who, onClose, onDone }) {
 
    The arithmetic and the wording are in workOrderPage.js, so what this
    says about a job can be checked without a browser. */
-function OrderPage({ w, who, roster = [], run, reload, onBack, onIssue, onClose, onEdit,
+function OrderPage({ w, who, roster = [], run, reload, onBack, onIssue, onScan, onClose, onEdit,
                     onHold, onUnhold, onCancel, onReopen, onFixPart }) {
   const can = actionsFor(w);
   const [lines, setLines] = useState(null);
@@ -691,6 +709,7 @@ function OrderPage({ w, who, roster = [], run, reload, onBack, onIssue, onClose,
         <div className="flex flex-wrap" style={{ gap: 6 }}>
           {can.edit && <Btn tone="ghost" onClick={onEdit}>EDIT</Btn>}
           {can.parts && <Btn tone="ghost" onClick={onIssue}>PARTS</Btn>}
+          {can.parts && onScan && <Btn tone="ghost" onClick={onScan}>SCAN A SLIP</Btn>}
           {can.hold && <Btn tone="ghost" onClick={onHold}>HOLD</Btn>}
           {can.unhold && <Btn tone="ghost" onClick={onUnhold}>TAKE OFF HOLD</Btn>}
           {can.cancel && <Btn tone="ghost" onClick={onCancel}>CANCEL ORDER</Btn>}
@@ -884,6 +903,8 @@ function OrderPage({ w, who, roster = [], run, reload, onBack, onIssue, onClose,
             )}
           </Block>
         )}
+
+        <SlipsOnOrder wo={w.wo} />
 
         {isClosed(w) && w.completionNote && (
           <Block title={w.state === "cancelled" ? "Cancelled" : "Closed out"}>

@@ -647,6 +647,22 @@
       "size",
       "tire_type",
       "updated_at"
+    ],
+    "tw_slips": [
+      "created_at",
+      "doc_date",
+      "doc_number",
+      "doc_type",
+      "id",
+      "lines",
+      "photo_path",
+      "read",
+      "total",
+      "vehicle_id",
+      "vendor_id",
+      "vendor_name",
+      "who",
+      "work_order"
     ]
   }
 }

@@ -3036,3 +3036,153 @@ alter table tw_purchase_orders add column if not exists confirm_token_hash text;
 alter table tw_purchase_orders add column if not exists confirmed_at timestamptz;
 alter table tw_purchase_orders add column if not exists confirmed_name text;
 alter table tw_purchase_orders add column if not exists confirmed_note text;
+
+-- ── Slips: a photographed invoice or packing slip on a work order ──
+-- A mechanic photographs the slip; netlify/functions/slip-read.mjs has
+-- Claude read it; a person checks every line; then tw_apply_slip books
+-- the whole slip in one statement. Nothing is issued from the photo
+-- without somebody confirming it.
+--
+-- Each line says where the part came from:
+--   'slip'  it arrived on this slip and went straight on the truck. A
+--           receive and an issue, so the shelf count is unchanged and the
+--           log shows it came in. The receive carries no work order, or the
+--           order's parts would net it back to zero.
+--   'shelf' it came off our shelf: an issue only, as PARTS does.
+-- A line with no catalog part makes one (on_hand 0) in the chosen shop,
+-- so it can be issued and costed like any other.
+--
+-- The app sends an `id` for the slip, made once when the scan opens. The
+-- slip row goes in first under it, so a retry after a dropped reply finds
+-- it and books nothing twice. The truck is the work order's.
+create table if not exists tw_slips (
+  id          uuid primary key default gen_random_uuid(),
+  work_order  text not null,
+  vehicle_id  uuid references tw_vehicles(id) on delete set null,
+  vendor_id   uuid references tw_vendors(id) on delete set null,
+  vendor_name text,
+  doc_type    text,
+  doc_number  text,
+  doc_date    date,
+  total       numeric(12,2),
+  photo_path  text,
+  lines       jsonb not null default '[]'::jsonb,
+  read        jsonb,
+  who         text,
+  created_at  timestamptz not null default now()
+);
+create index if not exists tw_slips_wo_idx on tw_slips (work_order, created_at desc);
+alter table tw_slips enable row level security;
+drop policy if exists "tw_slips_anon_read" on tw_slips;
+create policy "tw_slips_anon_read" on tw_slips for select to anon using (true);
+drop policy if exists "tw_slips_anon_insert" on tw_slips;
+create policy "tw_slips_anon_insert" on tw_slips for insert to anon with check (true);
+
+-- Photos. The bucket is not public, but the read rule below lets the
+-- app's anon key -- which is in the site's JavaScript -- list and download
+-- every photo, so the short-lived signed links the app shows are a
+-- convenience, not protection. Same footing as the tw_ tables. Invoices
+-- carry account numbers and prices: to make them private, serve photos
+-- through a server function.
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('slips', 'slips', false, 5242880, array['image/jpeg','image/png','image/webp'])
+on conflict (id) do nothing;
+drop policy if exists "tw_slips_photo_read" on storage.objects;
+create policy "tw_slips_photo_read" on storage.objects for select to anon
+  using (bucket_id = 'slips');
+drop policy if exists "tw_slips_photo_insert" on storage.objects;
+create policy "tw_slips_photo_insert" on storage.objects for insert to anon
+  with check (bucket_id = 'slips');
+
+CREATE OR REPLACE FUNCTION public.tw_apply_slip(p jsonb)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+declare
+  v_wo     text := nullif(trim(p->>'work_order'), '');
+  v_veh    uuid;
+  v_vendor uuid := nullif(p->>'vendor_id', '')::uuid;
+  v_who    text := p->>'who';
+  v_ref    text;
+  v_slip   uuid := coalesce(nullif(p->>'id', '')::uuid, gen_random_uuid());
+  v_made   int;
+  l        jsonb;
+  v_part   uuid;
+  v_qty    numeric(12,2);
+  v_cost   numeric(12,4);
+  v_shop   text;
+  v_num    text;
+  v_n      int := 0;
+begin
+  if v_wo is null then raise exception 'A slip goes on a work order.'; end if;
+  if p->'lines' is null or jsonb_array_length(p->'lines') = 0 then
+    raise exception 'Nothing on the slip to add.';
+  end if;
+
+  -- the truck is the work order's, not whatever the app sent.
+  -- The app's value is only used when the order has no truck on it.
+  select w.vehicle_id into v_veh from tw_work_orders w
+   where w.wo_number = v_wo and w.state <> 'cancelled';
+  if not found then
+    raise exception 'No open or finished work order %.', v_wo;
+  end if;
+  v_veh := coalesce(v_veh, nullif(p->>'vehicle_id', '')::uuid);
+
+  -- the slip row goes in first, under the app's id. A retry of
+  -- a slip that already went in (a dropped reply on shop Wi-Fi, a second
+  -- tap) finds it here and stops before any stock moves. Two calls at
+  -- once with the same id: the second waits on the primary key, then
+  -- finds the first.
+  insert into tw_slips (id, work_order, vehicle_id, vendor_id, vendor_name, doc_type, doc_number,
+                        doc_date, total, photo_path, lines, read, who)
+  values (v_slip, v_wo, v_veh, v_vendor, nullif(p->>'vendor_name', ''), nullif(p->>'doc_type', ''),
+          nullif(p->>'doc_number', ''), nullif(p->>'doc_date', '')::date,
+          nullif(p->>'total', '')::numeric, nullif(p->>'photo_path', ''),
+          p->'lines', p->'read', v_who)
+  on conflict (id) do nothing;
+  get diagnostics v_made = row_count;
+  if v_made = 0 then
+    return jsonb_build_object('ok', true, 'id', v_slip, 'lines', 0, 'duplicate', true);
+  end if;
+
+  v_ref := concat_ws(' ', nullif(p->>'vendor_name', ''),
+                     case when nullif(p->>'doc_number', '') is not null
+                          then '#' || (p->>'doc_number') end);
+  v_ref := coalesce(nullif(v_ref, ''), 'a slip');
+
+  for l in select * from jsonb_array_elements(p->'lines') loop
+    v_qty := (l->>'qty')::numeric;
+    if v_qty is null or v_qty <= 0 then
+      raise exception 'Every line needs a quantity above zero.';
+    end if;
+    v_cost := nullif(l->>'unit_cost', '')::numeric;
+    v_part := nullif(l->>'part_id', '')::uuid;
+
+    if v_part is null then
+      v_num  := nullif(trim(l->>'part_number'), '');
+      v_shop := nullif(trim(coalesce(l->>'shop', p->>'shop')), '');
+      if v_num is null then raise exception 'A new part needs a part number.'; end if;
+      if v_shop is null then raise exception 'Say which shop % goes in.', v_num; end if;
+      insert into tw_parts (part_number, name, shop, unit_cost, vendor_id)
+      values (v_num, nullif(trim(l->>'name'), ''), v_shop, v_cost, v_vendor)
+      on conflict (part_number, shop) do update set updated_at = now()
+      returning id into v_part;
+    elsif coalesce((l->>'update_cost')::boolean, false) and v_cost is not null then
+      update tw_parts set unit_cost = v_cost, updated_at = now() where id = v_part;
+    end if;
+
+    if coalesce(l->>'source', 'slip') = 'slip' then
+      insert into tw_part_txns (part_id, kind, qty_delta, vehicle_id, note, who)
+      values (v_part, 'receive', v_qty, v_veh,
+              'Came in on ' || v_ref || ' for ' || v_wo, v_who);
+    end if;
+    insert into tw_part_txns (part_id, kind, qty_delta, vehicle_id, work_order, note, who)
+    values (v_part, 'issue', -v_qty, v_veh, v_wo, 'From ' || v_ref, v_who);
+    v_n := v_n + 1;
+  end loop;
+
+  return jsonb_build_object('ok', true, 'id', v_slip, 'lines', v_n);
+end;
+$function$;
