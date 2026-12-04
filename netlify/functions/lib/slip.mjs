@@ -1,24 +1,27 @@
 /* Reading a photographed invoice or packing slip.
 
-   Claude reads the photo and hands back what is printed on it, in a
+   Grok (xAI) reads the photo and hands back what is printed on it, in a
    fixed shape. Nothing here decides what goes on a work order: the app
    shows every line to a person, matched against the catalog, and they
    confirm it. So the job of this file is to be honest about what it
    could not read rather than to fill gaps — a null cost a person types
    in beats a plausible one nobody checks.
 
-   readSlip takes the client as an argument so the checks below can be
+   readSlip takes the HTTP call as an argument so the checks below can be
    exercised on fixtures without an API key (scripts/test-slip.mjs). */
 
-export const MODEL = "claude-opus-5-5";
+export const MODEL = "grok-4.7";
+export const XAI_URL = "https://api.x.ai/v1/responses";
 
 /* Photos are shrunk on the phone to about 1600px on the long side, which
    is a few hundred KB. Anything far past that is not a phone photo. */
 export const MAX_IMAGE_BYTES = 4_000_000;
 const TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
 
-const str = { type: ["string", "null"] };
-const num = { type: ["number", "null"] };
+/* Nullable as anyOf, which xAI's docs list as enforced; they say
+   nothing either way about a type array like ["string", "null"]. */
+const str = { anyOf: [{ type: "string" }, { type: "null" }] };
+const num = { anyOf: [{ type: "number" }, { type: "null" }] };
 
 export const SCHEMA = {
   type: "object",
@@ -159,42 +162,59 @@ export function checkImage({ image, mediaType } = {}) {
   return "";
 }
 
-export async function readSlip(client, { image, mediaType }, opts = {}) {
+/* An error from the reader, carrying the HTTP status so the handler
+   can tell "busy" from "broken". */
+export class ReaderError extends Error {
+  constructor(status, message) { super(message); this.status = status; }
+}
+
+/* The call to xAI's Responses API. `post(url, body)` returns
+   { status, json }: the real one is fetch, the tests pass a fake. */
+export async function readSlip(post, { image, mediaType }, opts = {}) {
   const bad = checkImage({ image, mediaType });
   if (bad) return { ok: false, status: 400, error: bad };
 
-  const params = {
+  const body = {
     model: opts.model || MODEL,
-    max_tokens: 16000,
-    output_config: { effort: "medium", format: { type: "json_schema", schema: SCHEMA } },
-    messages: [{
+    /* Invoices are the company's business, and xAI keeps a request for
+       30 days unless told not to. */
+    store: false,
+    /* High is the default and the slowest; a slip is reading, not
+       reasoning, and Netlify gives the function 60 seconds. */
+    reasoning: { effort: "medium" },
+    max_output_tokens: 16000,
+    input: [{
       role: "user",
       content: [
-        { type: "image", source: { type: "base64", media_type: mediaType, data: image } },
-        { type: "text", text: PROMPT },
+        { type: "input_image", image_url: `data:${mediaType};base64,${image}`, detail: "high" },
+        { type: "input_text", text: PROMPT },
       ],
     }],
+    text: { format: { type: "json_schema", name: "slip", schema: SCHEMA, strict: true } },
   };
-  /* If the model declines, the API re-runs the request on a fallback
-     model rather than leaving the mechanic with nothing. Server-side
-     fallbacks are an Anthropic API feature, so they are only asked for
-     when talking to the API directly. */
-  const msg = opts.fallbacks
-    ? await client.beta.messages.create({
-      ...params, betas: ["server-side-fallback-2026-07-01"], fallbacks: "default",
-    })
-    : await client.messages.create(params);
 
-  if (msg.stop_reason === "refusal") {
+  const { status, json: res } = await post(XAI_URL, body);
+  if (status < 200 || status >= 300) {
+    throw new ReaderError(status, res?.error?.message || res?.error || res?.message || `HTTP ${status}`);
+  }
+
+  if (res?.status === "incomplete") {
+    const why = res.incomplete_details?.reason || "";
+    return /token/.test(why)
+      ? { ok: false, status: 422, error: "The slip was too long to read in one go. Photograph it in two halves." }
+      : { ok: false, status: 422, error: "The photo could not be read. Enter the parts with PARTS instead." };
+  }
+
+  const parts = (res?.output || [])
+    .filter((o) => o.type === "message")
+    .flatMap((o) => o.content || []);
+  if (parts.some((c) => c.type === "refusal")) {
     return { ok: false, status: 422, error: "The photo could not be read. Enter the parts with PARTS instead." };
   }
-  if (msg.stop_reason === "max_tokens") {
-    return { ok: false, status: 422, error: "The slip was too long to read in one go. Photograph it in two halves." };
-  }
-  const textBlock = msg.content.find((b) => b.type === "text");
+  const text = parts.filter((c) => c.type === "output_text").map((c) => c.text).join("");
   let raw;
-  try { raw = JSON.parse(textBlock?.text || ""); } catch {
+  try { raw = JSON.parse(text); } catch {
     return { ok: false, status: 502, error: "The reading came back garbled. Try again." };
   }
-  return { ok: true, slip: tidy(raw), model: msg.model, usage: msg.usage };
+  return { ok: true, slip: tidy(raw), model: res.model, usage: res.usage };
 }

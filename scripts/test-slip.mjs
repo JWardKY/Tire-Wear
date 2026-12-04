@@ -7,7 +7,7 @@
    LF3000 the same filter without calling two different parts the same,
    and what is left unticked for a person to decide.
 
-   The reader is given a fake client, so this needs no API key, no
+   The reader is given a fake xAI, so this needs no API key, no
    database and no browser.
 */
 import { tidy, checkImage, readSlip, SCHEMA } from "../netlify/functions/lib/slip.mjs";
@@ -76,37 +76,46 @@ ok("not base64", !!checkImage({ image: "<html>", mediaType: "image/jpeg" }));
 ok("too large", !!checkImage({ image: "A".repeat(6_000_000), mediaType: "image/jpeg" }));
 ok("a real one passes", checkImage({ image: "/9j/4AAQSkZJRg==", mediaType: "image/jpeg" }) === "");
 
-console.log("\nthe reader, on a fake client:");
-const fake = (msg) => {
+console.log("\nthe reader, on a fake xAI:");
+const fake = (json, status = 200) => {
   const calls = [];
-  const create = async (p) => { calls.push(p); return msg; };
-  return { calls, messages: { create }, beta: { messages: { create } } };
+  const post = async (url, body) => { calls.push({ url, body }); return { status, json }; };
+  post.calls = calls;
+  return post;
 };
+const said = (obj) => ({ status: "completed", model: "grok-4.7", usage: {},
+  output: [{ type: "reasoning" }, { type: "message", content: [{ type: "output_text", text: JSON.stringify(obj) }] }] });
 const img = { image: "/9j/4AAQSkZJRg==", mediaType: "image/jpeg" };
 {
-  const c = fake({ stop_reason: "end_turn", model: "m", usage: {}, content: [{ type: "text", text: JSON.stringify(raw()) }] });
+  const c = fake(said(raw()));
   const r = await readSlip(c, img);
+  const b = c.calls[0].body;
   ok("reads a slip", r.ok && r.slip.lines.length === 2, r);
-  ok("sends the photo before the instructions", c.calls[0].messages[0].content[0].type === "image");
-  ok("asks for the schema", c.calls[0].output_config.format.type === "json_schema");
-  ok("no fallback beta unless asked", !c.calls[0].betas);
+  ok("to xAI's Responses API", c.calls[0].url === "https://api.x.ai/v1/responses");
+  ok("on Grok 4.7 unless told otherwise", b.model === "grok-4.7");
+  ok("the photo as a data URL, before the instructions",
+    b.input[0].content[0].type === "input_image" && b.input[0].content[0].image_url.startsWith("data:image/jpeg;base64,/9j/"));
+  ok("asks for the schema, strictly", b.text.format.type === "json_schema" && b.text.format.strict === true);
+  ok("tells xAI not to keep the invoice", b.store === false);
+  ok("medium effort, to stay inside Netlify's 60 seconds", b.reasoning.effort === "medium");
+  ok("a different model when SLIP_MODEL says so", (await readSlip(c, img, { model: "grok-x" })) && c.calls[1].body.model === "grok-x");
 }
 {
-  const c = fake({ stop_reason: "end_turn", model: "m", usage: {}, content: [{ type: "text", text: JSON.stringify(raw()) }] });
-  await readSlip(c, img, { fallbacks: true });
-  ok("fallbacks when talking to the API directly", c.calls[0].fallbacks === "default" && c.calls[0].betas.length === 1);
-}
-{
-  const r = await readSlip(fake({ stop_reason: "refusal", content: [] }), img);
+  const r = await readSlip(fake({ status: "completed", output: [{ type: "message", content: [{ type: "refusal", refusal: "no" }] }] }), img);
   ok("a refusal is a sentence, not a crash", !r.ok && /PARTS/.test(r.error), r);
 }
 {
-  const r = await readSlip(fake({ stop_reason: "max_tokens", content: [] }), img);
+  const r = await readSlip(fake({ status: "incomplete", incomplete_details: { reason: "max_output_tokens" }, output: [] }), img);
   ok("a slip too long to read says how to fix it", !r.ok && /two halves/.test(r.error), r);
 }
 {
-  const r = await readSlip(fake({ stop_reason: "end_turn", content: [{ type: "text", text: "{nope" }] }), img);
+  const r = await readSlip(fake({ status: "completed", output: [{ type: "message", content: [{ type: "output_text", text: "{nope" }] }] }), img);
   ok("garbled output is refused", !r.ok, r);
+}
+{
+  let threw = null;
+  try { await readSlip(fake({ error: "Incorrect API key" }, 401), img); } catch (e) { threw = e; }
+  ok("a refused key is an error carrying its status", threw?.status === 401, threw);
 }
 {
   const c = fake({});
