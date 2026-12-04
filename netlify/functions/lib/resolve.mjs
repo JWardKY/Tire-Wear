@@ -28,7 +28,8 @@
      with its error visible rather than hammering Motive forever. */
 
 import { createClient } from "@supabase/supabase-js";
-import { findReportId, putDefectStatuses, planResolve, pickPending } from "./motive.mjs";
+import { findReport, partsStatus, checkAgainstMotive, confirmAgainstMotive,
+  putDefectStatuses, planResolve, pickPending } from "./motive.mjs";
 
 export const MAX_ATTEMPTS = 3;
 
@@ -44,8 +45,18 @@ export function env() {
     /* The switch. Anything other than "on" and this reports what it
        would send and sends nothing. */
     enabled: (process.env.MOTIVE_WRITEBACK || "").trim().toLowerCase() === "on",
+    /* Only repairs recorded at or after this moment are sent. Set when
+       the write-back was switched on, so the months of repairs before it
+       are not certified to Motive in one batch. Required to write. */
+    from: fromOf(process.env.MOTIVE_WRITEBACK_FROM),
     db: createClient(url, key),
   };
+}
+
+export function fromOf(v) {
+  const t = String(v || "").trim();
+  if (!t || Number.isNaN(Date.parse(t))) return null;
+  return new Date(Date.parse(t)).toISOString();
 }
 
 /* Two plain reads. The join happens in pickPending, where it can be
@@ -60,7 +71,7 @@ async function readLinksAndDefects(db) {
   if (e1) throw e1;
 
   const { data: defects, error: e2 } = await db.from("tw_defects")
-    .select("id,defect_key,state,source,repaired_by,repair_note,category")
+    .select("id,defect_key,state,source,repaired_by,repaired_at,repair_note,category")
     .eq("source", "motive")
     .neq("state", "closed")
     .limit(2000);
@@ -69,14 +80,13 @@ async function readLinksAndDefects(db) {
   return { links: links || [], defectsById: new Map((defects || []).map((d) => [d.id, d])) };
 }
 
-/* Name as the app knows it → Motive user id, for the mechanics who have
-   one. Missing is fine: the payload falls back to the name alone. */
-async function mechanicIds(db) {
-  const { data, error } = await db.from("tw_mechanics").select("name,motive_user_id");
+/* The mechanics, with the email and Motive id each has on file: a
+   repair recorded under an email is credited to the mechanic it belongs
+   to, and the Motive id goes with the name when there is one. */
+async function roster(db) {
+  const { data, error } = await db.from("tw_mechanics").select("name,email,motive_user_id");
   if (error) throw error;
-  const m = new Map();
-  for (const r of data || []) if (r.motive_user_id) m.set(r.name, Number(r.motive_user_id));
-  return m;
+  return data || [];
 }
 
 async function vehicleMotiveIds(db) {
@@ -87,12 +97,13 @@ async function vehicleMotiveIds(db) {
   return m;
 }
 
-export async function runResolve({ motiveKey, enabled, db }, { write = false, limit = 25 } = {}) {
-  const [{ links, defectsById }, mechanics, vehicles] = await Promise.all([
-    readLinksAndDefects(db), mechanicIds(db), vehicleMotiveIds(db),
+export async function runResolve({ motiveKey, enabled, from = null, db }, { write = false, limit = 25 } = {}) {
+  const [{ links, defectsById }, people, vehicles] = await Promise.all([
+    readLinksAndDefects(db), roster(db), vehicleMotiveIds(db),
   ]);
 
-  const pending = pickPending(links, defectsById, { maxAttempts: MAX_ATTEMPTS })
+  const picked = pickPending(links, defectsById, { maxAttempts: MAX_ATTEMPTS, from });
+  const pending = picked
     .map(({ link: l, defect: d, want }) => ({
       linkId: l.id,
       logId: l.log_id,
@@ -112,8 +123,11 @@ export async function runResolve({ motiveKey, enabled, db }, { write = false, li
       want,
     }));
 
-  const plan = planResolve(pending, { mechanics, limit });
+  const plan = planResolve(pending, { roster: people, limit });
   const out = {
+    from,
+    /* Repaired before `from`: never sent, by design. */
+    heldBack: picked.heldBack || 0,
     pending: pending.length,
     reportsToUpdate: plan.calls.length,
     defectsToResolve: plan.calls.reduce(
@@ -123,7 +137,7 @@ export async function runResolve({ motiveKey, enabled, db }, { write = false, li
     defectsToReopen: plan.calls.reduce(
       (n, c) => n + c.links.filter((l) => l.want === "open").length, 0),
     skipped: plan.skipped.map((s) => ({ unit: s.unit, key: s.defectKey, why: s.why })),
-    mechanicsMapped: mechanics.size,
+    mechanicsMapped: people.filter((m) => m.motive_user_id).length,
     /* The exact bodies. A dry run is only useful if it shows what would
        actually be sent, names and notes included. */
     payloads: plan.calls.slice(0, 5).map((c) => ({
@@ -139,68 +153,99 @@ export async function runResolve({ motiveKey, enabled, db }, { write = false, li
   if (!motiveKey)
     return { dryRun: true, writebackEnabled: true, ...out,
              refused: "MOTIVE_API_KEY is not set, so nothing was sent to Motive." };
+  if (!from)
+    return { dryRun: true, writebackEnabled: true, ...out,
+             refused: "MOTIVE_WRITEBACK_FROM is not set, so nothing was sent to Motive. "
+               + "It says from when repairs are sent; without it every old repair would go at once." };
 
   const now = new Date().toISOString();
   let updated = 0, failed = 0;
   const results = [];
 
+  const bump = async (ls, message) => {
+    for (const l of ls) {
+      const row = links.find((r) => r.id === l.id);
+      await db.from("tw_defect_dvirs")
+        .update({ attempts: (row?.attempts || 0) + 1, last_error: String(message).slice(0, 400) })
+        .eq("id", l.id);
+    }
+  };
+  const stamp = async (l, patch) => {
+    const { error } = await db.from("tw_defect_dvirs")
+      .update({ sent_status: l.want, sent_at: now, last_error: null, ...patch }).eq("id", l.id);
+    if (error) throw error;
+  };
+
   for (const call of plan.calls) {
     let reportId = call.reportId;
     try {
-      if (!reportId) {
-        reportId = await findReportId(motiveKey, {
-          motiveVehicleId: call.motiveVehicleId, date: call.date, logId: call.logId,
-        });
-        if (!reportId) throw new Error(
-          `No Motive report found for log_id ${call.logId} on ${call.date}`);
+      const where = { motiveVehicleId: call.motiveVehicleId, date: call.date, logId: call.logId };
+      const report = await findReport(motiveKey, where);
+      if (!report) throw new Error(`No Motive report found for log_id ${call.logId} on ${call.date}`);
+      if (reportId !== report.id) {
+        reportId = report.id;
         /* Cached so the next defect on this DVIR costs no lookup. */
-        await db.from("tw_defect_dvirs").update({ report_id: reportId })
-          .eq("log_id", call.logId);
+        await db.from("tw_defect_dvirs").update({ report_id: reportId }).eq("log_id", call.logId);
       }
 
-      const res = await putDefectStatuses(motiveKey, reportId, call.defect_statuses);
-      if (!res.ok) throw new Error(`Motive ${res.status}: ${res.text}`);
+      /* What Motive holds now. Anything already dealt with there is left
+         alone and recorded as done; a part not on the report is never
+         sent. */
+      const { send, already, missing } = checkAgainstMotive(call, partsStatus(report));
+      for (const l of already) await stamp(l, { sent_by: l.motiveBy || "Motive", report_id: reportId });
+      if (missing.length) await bump(missing, `Part ${missing.map((l) => l.partId).join(", ")} is not on Motive report ${reportId}`);
 
-      /* Stamped only now, and per link, because one PUT can carry both
-         a repair and a reopen. A row Motive did not accept stays
-         pending, which is the safe direction to be wrong in. */
-      for (const l of call.links) {
-        const { error } = await db.from("tw_defect_dvirs")
-          .update({ sent_status: l.want, sent_at: now, sent_by: l.by,
-                    report_id: reportId, last_error: null })
-          .eq("id", l.id);
-        if (error) throw error;
+      if (!send.defect_statuses.length) {
+        results.push({ unit: call.unit, report: reportId, ok: true, sent: 0,
+                       alreadyInMotive: already.length, missing: missing.length });
+        continue;
       }
 
-      updated += 1;
-      results.push({ unit: call.unit, report: reportId, shape: res.shape,
-                     defects: call.links.length, ok: true });
+      const res = await putDefectStatuses(motiveKey, reportId, send.defect_statuses);
+      if (!res.ok) throw Object.assign(new Error(`Motive ${res.status}: ${res.text}`), { links: send.links });
 
-      const names = [...new Set(call.defect_statuses.map((s) => s.mechanic_name))].join(", ");
-      const reopened = call.links.filter((l) => l.want === "open").length;
-      const repaired = call.links.length - reopened;
-      const { error: logErr } = await db.from("tw_work_log").insert({
-        event_type: "defect_resolved_in_motive",
-        actor_name: names,
-        unit_number: call.unit,
-        summary: `${call.unit} — Motive DVIR updated: `
-          + [repaired && `${repaired} marked repaired`,
-             reopened && `${reopened} put back to open`].filter(Boolean).join(", "),
-        detail: { report_id: reportId, log_id: call.logId, defect_statuses: call.defect_statuses },
-      });
-      if (logErr) console.warn("work log write failed:", logErr.message);
+      /* Read back. Only what reads back as sent is stamped; the rest
+         stays pending and counts an attempt. */
+      const after = await findReport(motiveKey, where);
+      const { ok, not } = confirmAgainstMotive(send.links, partsStatus(after));
+      for (const l of ok) await stamp(l, { sent_by: l.by, report_id: reportId });
+      if (not.length) {
+        await bump(not, `Motive took the update (${res.status}) but its DVIR still shows `
+          + not.map((l) => `${l.partId}: ${l.motiveStatus}`).join(", "));
+      }
+
+      if (ok.length) updated += 1;
+      if (not.length) failed += 1;
+      results.push({ unit: call.unit, report: reportId, shape: res.shape, sent: send.links.length,
+                     confirmed: ok.length, notConfirmed: not.length,
+                     alreadyInMotive: already.length, missing: missing.length, ok: !not.length });
+
+      if (ok.length) {
+        const okIds = new Set(ok.map((l) => String(l.partId)));
+        const statuses = send.defect_statuses
+          .map((g) => ({ ...g, resolved_defects: g.resolved_defects.filter((id) => okIds.has(String(id))) }))
+          .filter((g) => g.resolved_defects.length);
+        const names = [...new Set(statuses.map((st) => st.mechanic_name))].join(", ");
+        const reopened = ok.filter((l) => l.want === "open").length;
+        const repaired = ok.length - reopened;
+        const { error: logErr } = await db.from("tw_work_log").insert({
+          event_type: "defect_resolved_in_motive",
+          actor_name: names,
+          unit_number: call.unit,
+          summary: `${call.unit} — Motive DVIR updated: `
+            + [repaired && `${repaired} marked repaired`,
+               reopened && `${reopened} put back to open`].filter(Boolean).join(", "),
+          detail: { report_id: reportId, log_id: call.logId, defect_statuses: statuses },
+        });
+        if (logErr) console.warn("work log write failed:", logErr.message);
+      }
     } catch (e) {
       failed += 1;
       const message = String(e?.message || e).slice(0, 400);
       results.push({ unit: call.unit, report: reportId || null, ok: false, error: message });
       /* Counted per attempt, so a report that keeps failing stops being
          retried instead of being sent every time the app nudges. */
-      for (const l of call.links) {
-        const row = links.find((r) => r.id === l.id);
-        await db.from("tw_defect_dvirs")
-          .update({ attempts: (row?.attempts || 0) + 1, last_error: message })
-          .eq("id", l.id);
-      }
+      await bump(e?.links || call.links, message);
     }
   }
 

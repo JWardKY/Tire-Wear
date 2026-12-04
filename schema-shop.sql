@@ -3186,3 +3186,30 @@ begin
   return jsonb_build_object('ok', true, 'id', v_slip, 'lines', v_n);
 end;
 $function$;
+
+-- ── DVIR photos, and what the defect import left out ──
+-- netlify/functions/dvir-photos.mjs reads each Motive defect's DVIR once:
+-- it copies the driver's photo of the bad part into the dvir-photos
+-- bucket (Motive's own link dies in fifteen minutes, so the photo itself
+-- is kept, not the link) and fills in the driver, the odometer and
+-- whether it was a pre-trip or a post-trip. photo_checked_at says it has
+-- been read, photo or not; photo_attempts stops one that cannot be read
+-- from being tried for ever. Only adds things. Safe to run twice.
+alter table tw_defects add column if not exists photo_path text;
+alter table tw_defects add column if not exists odometer integer;
+alter table tw_defects add column if not exists inspection_type text;
+alter table tw_defects add column if not exists photo_checked_at timestamptz;
+alter table tw_defects add column if not exists photo_attempts integer not null default 0;
+
+-- Same footing as the slips bucket: not public, but the app's anon key
+-- can list and download, because the app shows them and the hourly job
+-- stores them with that key. Photos of truck parts; nothing private.
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('dvir-photos', 'dvir-photos', false, 10485760, array['image/jpeg','image/png','image/webp'])
+on conflict (id) do nothing;
+drop policy if exists "tw_dvir_photo_read" on storage.objects;
+create policy "tw_dvir_photo_read" on storage.objects for select to anon
+  using (bucket_id = 'dvir-photos');
+drop policy if exists "tw_dvir_photo_insert" on storage.objects;
+create policy "tw_dvir_photo_insert" on storage.objects for insert to anon
+  with check (bucket_id = 'dvir-photos');

@@ -196,6 +196,8 @@ export async function runDefects({ motiveKey, db }, { write, since }) {
        is the normal case for anything that stays broken for a week. */
     wouldLinkDvirs: plan.links.length,
     alreadyHave: plan.already.length,
+    /* DVIRs from trucks outside the Haul Division, left in Motive. */
+    otherDivisions: plan.otherDivision.length,
     sample: plan.create.slice(0, 5).map((r) => ({
       unit: r.unit_number, category: r.category, safety: r.safety, on: r.first_reported,
     })),
