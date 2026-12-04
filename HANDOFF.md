@@ -1660,6 +1660,39 @@ somebody has to set, so the first live write is a decision rather than a deploy'
 side effect. With it unset, every path still runs and reports the exact payload it
 would have sent.
 
+**From when.** `MOTIVE_WRITEBACK_FROM` (a date and time) says which repairs go:
+only those recorded at or after it. Switched on 12/05/2026 with "from now on":
+the 86 defects repaired here between August and then were deliberately left out
+— most were closed in batches under one name with no note — and were handed over
+as a list to close in Motive by hand. With the switch on and no date, nothing is
+sent; without that rule, the first run would certify months of repairs at once.
+
+**Three more fences, added when it was switched on.**
+- *A name, never an email.* A repair recorded under an email address goes out
+  under the mechanic it belongs to (the email on file, or an address that spells
+  exactly one mechanic's name). One that matches nobody is refused.
+- *Never over a hand sign-off.* The report is read before sending; a part Motive
+  no longer holds open was resolved there by a person, with their name and note,
+  and is left exactly as it is — recorded here as done, by them.
+- *Read back before believing it.* A 2xx says Motive took the request, not that
+  the DVIR changed. A repair is only stamped as sent once the part reads back as
+  repaired; otherwise it counts an attempt and says what Motive still shows.
+
+**Haul Division only.** The import, the photos and the write-back only touch DT-
+and HT- units. Motive holds the whole company; the light trucks and equipment are
+left there. By unit number, not the division column, which has a haul truck filed
+under OT.
+
+**DVIR photos.** `netlify/functions/dvir-photos.mjs` runs at :17 every hour. It
+reads each Motive defect's DVIR once, copies the driver's photo into the
+`dvir-photos` bucket — Motive's own link dies in fifteen minutes, so the photo is
+kept, not the link — and fills in the driver, the odometer and pre/post-trip. It
+works inside a 20-second budget, newest first, so the backlog fills in over a day
+and a new write-up has its photo within the hour of the midnight sync. A defect
+whose DVIR cannot be read is tried three times and then left. The photo shows on
+the Defects board (tap for full size) and on the work order raised from it.
+`motive-sync?what=photos&write=1` runs it on demand.
+
 **The ids, and the one that is not obvious.** A `defect_key` is
 `motive:<log_id>:<part_id>`. The part id is what `resolved_defects` wants — checked
 against a live DVIR, where our stored `motive:2426508359:5708807065` matched the

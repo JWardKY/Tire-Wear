@@ -20,6 +20,11 @@ const VEH = [
   { id: "v3", number: "HT-140", motive_vehicle_id: null, active: true },
 ];
 const at = (d) => `${d}T12:00:00Z`;
+const pendOf = (over = {}) => ({
+  linkId: "l1", logId: 1, partId: 2, reportId: 3, unit: "DT-882", reportedOn: "2026-09-04",
+  motiveVehicleId: 101, defectKey: "motive:1:2", category: "Other", state: "repaired",
+  source: "motive", want: "repaired", repairedBy: "Alex Oswald", repairNote: "x", sentBy: null, ...over,
+});
 
 /* ── Odometer ─────────────────────────────────────────────────── */
 
@@ -181,9 +186,37 @@ const d = (o) => ({
 }
 
 {
-  const p = planDefects([d({ motiveVehicleId: 999, unit: "GHOST-1" })], VEH, []);
-  is(p.create[0].vehicle_id, null, "a defect on a truck we do not have is still recorded");
-  is(p.create[0].unit_number, "GHOST-1", "under Motive's unit number, so it is not lost");
+  const p = planDefects([d({ motiveVehicleId: 999, unit: "DT-1999" })], VEH, []);
+  is(p.create[0]?.vehicle_id, null, "a defect on a haul truck we have not added yet is still recorded");
+  is(p.create[0]?.unit_number, "DT-1999", "under Motive's unit number, so it is not lost");
+}
+
+/* ── Only the Haul Division ───────────────────────────────────── */
+
+{
+  const p = planDefects([
+    d({ key: "motive:1:1", motiveVehicleId: 999, unit: "LT-512" }),
+    d({ key: "motive:2:2", motiveVehicleId: 998, unit: "RL-3" }),
+    d({ key: "motive:3:3", motiveVehicleId: 997, unit: "GHOST-1" }),
+    d({ key: "motive:4:4", motiveVehicleId: null, unit: "HT-140" }),
+  ], VEH, []);
+  is(p.create.map((r) => r.unit_number).join(), "HT-140", "only DT and HT trucks' DVIRs come onto the board");
+  is(p.otherDivision.length, 3, "the light trucks and equipment are counted and left in Motive");
+  is(p.links.length, 1, "…and no DVIR link is kept for them");
+}
+
+{
+  /* By number, not by the division column: a haul truck filed under
+     another code is still a haul truck. */
+  const p = planDefects([d({ motiveVehicleId: 555, unit: "DT-1813" })],
+    [...VEH, { id: "v9", number: "DT-1813", motive_vehicle_id: 555, division: "OT", active: true }], []);
+  is(p.create.length, 1, "a DT truck filed under division OT is still imported");
+}
+
+{
+  const p = planResolve([pendOf({ unit: "LT-512" })]);
+  is(p.calls.length, 0, "a repair on a truck outside the Haul Division is never sent to Motive");
+  truthy(p.skipped[0]?.why === "not a Haul Division truck", "…and the dry run says so");
 }
 
 {

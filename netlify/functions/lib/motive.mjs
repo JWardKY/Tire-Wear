@@ -302,6 +302,14 @@ export function compareOdometers(fromMotive, vehicles, latestByVehicle) {
    A REPAIRED defect is never matched against. If the mirror was fixed and
    is written up again, it genuinely broke again, and that is a new job —
    not a reopening of the closed one. */
+/* The Haul Division: the DT and HT trucks. Motive holds the whole
+   company — light trucks, equipment, other divisions — and only the haul
+   fleet's DVIRs belong on this shop's board, get their photos copied, or
+   have repairs sent back from here. Decided by the unit number, not the
+   division column, which has haul trucks filed under other codes (a new
+   DT truck sat under OT). */
+export const isHaulUnit = (unit) => /^(DT|HT)-/i.test(String(unit || "").trim());
+
 export function planDefects(fromMotive, vehicles, existing) {
   const byMotiveId = new Map(
     vehicles.filter((v) => v.motive_vehicle_id != null)
@@ -322,7 +330,7 @@ export function planDefects(fromMotive, vehicles, existing) {
     openIdx.set(faultOf(d.unit_number, d.category, d.note), d);
   }
 
-  const create = [], bump = [], already = [];
+  const create = [], bump = [], already = [], otherDivision = [];
   /* Every DVIR a fault was written up on, not just the one that opened
      the row. A fault reported eight mornings running is eight separate
      Motive defects on eight separate reports; the board rightly shows
@@ -345,6 +353,7 @@ export function planDefects(fromMotive, vehicles, existing) {
     const v = (d.motiveVehicleId != null && byMotiveId.get(String(d.motiveVehicleId)))
       || byNumber.get(norm(d.unit)) || null;
     const unit = v ? v.number : (d.unit || "unknown");
+    if (!isHaulUnit(unit)) { otherDivision.push(unit); continue; }
     const date = d.date || todayISO();
 
     const open = openIdx.get(faultOf(unit, d.category, d.note));
@@ -406,7 +415,7 @@ export function planDefects(fromMotive, vehicles, existing) {
        the row that is about to be inserted. */
     openIdx.set(faultOf(unit, d.category, d.note), row);
   }
-  return { create, bump, already, links };
+  return { create, bump, already, links, otherDivision };
 }
 
 /* What counts as "the same fault reported again".
@@ -695,13 +704,13 @@ export async function putDefectStatuses(key, reportId, defectStatuses) {
    existed only carry log_id, so it is looked up: the day's reports for
    that one vehicle, matched on log_id. One extra GET per report, and the
    answer is cached on the row afterwards. */
-export async function findReportId(key, { motiveVehicleId, date, logId }) {
+export async function findReport(key, { motiveVehicleId, date, logId }) {
   if (!date || !logId) return null;
 
   const match = (d) => {
     for (const w of d.inspection_reports || []) {
       const r = w.inspection_report || w;
-      if (String(r.log_id) === String(logId)) return r.id ?? null;
+      if (String(r.log_id) === String(logId)) return r;
     }
     return null;
   };
@@ -733,6 +742,91 @@ export async function findReportId(key, { motiveVehicleId, date, logId }) {
   return null;
 }
 
+export async function findReportId(key, where) {
+  const r = await findReport(key, where);
+  return r ? (r.id ?? null) : null;
+}
+
+/* Each inspected part on a report, by its id: what Motive says about it
+   now, and who signed it off there if anybody did. */
+export function partsStatus(report) {
+  const m = new Map();
+  for (const part of (report && report.inspected_parts) || []) {
+    m.set(String(part.id), {
+      status: String(part.status || "").toLowerCase(),
+      mechanicName: (part.mechanic_details && part.mechanic_details.mechanic_name) || null,
+    });
+  }
+  return m;
+}
+
+/* Before sending: what Motive already holds.
+
+   A defect somebody already resolved in Motive by hand carries their
+   name, their note and their signature. Sending ours over it would
+   replace a real sign-off with a copy of one, so a part Motive no longer
+   holds open is left exactly as it is and only recorded here as dealt
+   with. The same the other way: a reopen is not sent for a part Motive
+   already shows open. A part that is not on the report at all is never
+   sent — that is a wrong id, and a wrong id on a DOT record is the
+   thing this file exists to prevent. */
+export function checkAgainstMotive(call, statusByPart) {
+  const already = [], missing = [], keep = new Set();
+  for (const l of call.links) {
+    const s = statusByPart.get(String(l.partId));
+    if (!s) { missing.push(l); continue; }
+    const done = l.want === "repaired" ? s.status !== "open" : s.status === "open";
+    if (done) already.push({ ...l, motiveStatus: s.status, motiveBy: s.mechanicName });
+    else keep.add(String(l.partId));
+  }
+  const defect_statuses = call.defect_statuses
+    .map((g) => ({ ...g, resolved_defects: g.resolved_defects.filter((id) => keep.has(String(id))) }))
+    .filter((g) => g.resolved_defects.length);
+  return {
+    send: { ...call, defect_statuses, links: call.links.filter((l) => keep.has(String(l.partId))) },
+    already, missing,
+  };
+}
+
+/* After sending: read the report back. A 2xx says Motive took the
+   request, not that the DVIR changed — the request envelope is the one
+   thing here not verified against Motive's docs — so a link is only
+   recorded as sent once the part reads back with the status we sent. */
+export function confirmAgainstMotive(links, statusByPart) {
+  const ok = [], not = [];
+  for (const l of links) {
+    const s = statusByPart.get(String(l.partId));
+    if (s && s.status === l.want) ok.push(l);
+    else not.push({ ...l, motiveStatus: s ? s.status : "(not on the report)" });
+  }
+  return { ok, not };
+}
+
+/* Who a repair is credited to on the DVIR.
+
+   The app records a repair under whoever was signed in, which is
+   sometimes a name and sometimes an email address. A DVIR wants a
+   mechanic's name. An email is turned into the mechanic it belongs to —
+   by the email on file, or by an address that spells exactly one
+   mechanic's name (tyler_coffey@ is Tyler Coffey) — and an address that
+   matches nobody is refused rather than written on a federal record as
+   somebody's name. Exact matches only: Dylan and Dillon are two people. */
+export function whoRepaired(repairedBy, roster = []) {
+  const raw = String(repairedBy || "").trim();
+  if (!raw) return null;
+  const low = raw.toLowerCase();
+  const norm = (x) => String(x || "").trim().toLowerCase().replace(/\s+/g, " ");
+  const out = (m) => ({ name: m.name, motiveId: m.motive_user_id ? Number(m.motive_user_id) : null });
+  const byName = roster.find((m) => norm(m.name) === norm(raw));
+  if (byName) return out(byName);
+  if (!raw.includes("@")) return { name: raw, motiveId: null };
+  const byEmail = roster.find((m) => norm(m.email) === low);
+  if (byEmail) return out(byEmail);
+  const spelled = low.split("@")[0].replace(/[._-]+/g, " ").trim();
+  const byLocal = roster.filter((m) => norm(m.name) === spelled);
+  return byLocal.length === 1 ? out(byLocal[0]) : null;
+}
+
 /* Which DVIR links have drifted from what the shop holds.
 
    Kept as a plain function over two lists rather than a PostgREST
@@ -742,20 +836,32 @@ export async function findReportId(key, { motiveVehicleId, date, logId }) {
    the failure mode of getting it subtly wrong is sending the wrong
    defect to a federal record. Two small reads and a join in memory is
    the same answer, provably. */
-export function pickPending(links, defectsById, { maxAttempts = 3 } = {}) {
+export function pickPending(links, defectsById, { maxAttempts = 3, from = null } = {}) {
   const out = [];
+  /* Repairs recorded before the write-back was switched on stay out of
+     it: they were never meant to be certified to Motive in a batch, and
+     somebody may have closed them there by hand. Counted, not dropped
+     silently, so the dry run says how many are being held back. */
+  const fromMs = from ? Date.parse(from) : null;
+  let heldBack = 0;
   for (const l of links) {
     if ((l.attempts || 0) >= maxAttempts) continue;
     const d = defectsById.get(l.defect_id);
     if (!d || d.source !== "motive") continue;
 
     /* Never sent, and the shop says it is fixed. */
-    if (!l.sent_status && d.state === "repaired") { out.push({ link: l, defect: d, want: "repaired" }); continue; }
+    if (!l.sent_status && d.state === "repaired") {
+      const at = d.repaired_at ? Date.parse(d.repaired_at) : NaN;
+      if (fromMs != null && !(at >= fromMs)) { heldBack++; continue; }
+      out.push({ link: l, defect: d, want: "repaired" });
+      continue;
+    }
     /* We told Motive it was fixed and it is back on the queue. */
     if (l.sent_status === "repaired" && (d.state === "open" || d.state === "claimed"))
       out.push({ link: l, defect: d, want: "open" });
     /* Everything else agrees, or is closed, and is left alone. */
   }
+  out.heldBack = heldBack;
   return out;
 }
 
@@ -778,21 +884,29 @@ export function pickPending(links, defectsById, { maxAttempts = 3 } = {}) {
    pair: two mechanics who fixed two faults on the same DVIR each get
    their own name against their own parts rather than one being credited
    with both. */
-export function planResolve(pending, { mechanics = new Map(), limit = 25 } = {}) {
+export function planResolve(pending, { mechanics = new Map(), roster = null, limit = 25 } = {}) {
   const calls = [];
   const skipped = [];
   const byReport = new Map();
+  const people = roster || [...mechanics].map(([name, id]) => ({ name, motive_user_id: id }));
 
-  for (const p of pending) {
+  for (let p of pending) {
     /* Belt and braces. runResolve already asks the database for exactly
        these, but this is the last point before a write to a DOT record,
        and a query that quietly widened is not something to find out
        about afterwards. */
     if (p.source !== "motive") { skipped.push({ ...p, why: "not a Motive defect" }); continue; }
+    if (!isHaulUnit(p.unit)) { skipped.push({ ...p, why: "not a Haul Division truck" }); continue; }
     if (!p.partId || !p.logId) { skipped.push({ ...p, why: "no Motive ids" }); continue; }
     if (p.want === "repaired") {
       if (p.state !== "repaired") { skipped.push({ ...p, why: `state is ${p.state}` }); continue; }
       if (!p.repairedBy) { skipped.push({ ...p, why: "nobody is recorded as having repaired it" }); continue; }
+      const who = whoRepaired(p.repairedBy, people);
+      if (!who) {
+        skipped.push({ ...p, why: `repaired by ${p.repairedBy}, which matches no mechanic on file — a DVIR needs a name` });
+        continue;
+      }
+      p = { ...p, repairedBy: who.name, repairedById: who.motiveId };
     } else if (p.want === "open") {
       if (p.state === "repaired") { skipped.push({ ...p, why: "repaired again before the reopen was sent" }); continue; }
     } else {
@@ -819,12 +933,13 @@ export function planResolve(pending, { mechanics = new Map(), limit = 25 } = {})
         : ((p.repairNote || "").trim() || "Repaired");
       const gk = `${p.want}|${who}|${note}`;
       if (!groups.has(gk)) {
+        /* Sent when we know it. Most of the shop are Motive users, but
+           the names do not always match — Dylan/Dillon, Isaah/Isiaih —
+           so this is a stored mapping rather than a fuzzy match on a
+           name, which would credit the wrong person. */
+        const id = p.want === "repaired" ? p.repairedById : (whoRepaired(who, people) || {}).motiveId;
         groups.set(gk, {
-          /* Sent when we know it. Most of the shop are Motive users, but
-             the names do not always match — Dylan/Dillon, Isaah/Isiaih —
-             so this is a stored mapping rather than a fuzzy match on a
-             name, which would credit the wrong person. */
-          ...(mechanics.get(who) ? { mechanic_id: mechanics.get(who) } : {}),
+          ...(id ? { mechanic_id: id } : {}),
           mechanic_name: who,
           mechanic_note: note,
           status: p.want,
@@ -842,7 +957,7 @@ export function planResolve(pending, { mechanics = new Map(), limit = 25 } = {})
       /* Carried per link, because one PUT can be half repairs and half
          reopens and each row has to be stamped with what it actually
          said. */
-      links: rows.map((r) => ({ id: r.linkId, want: r.want, by: r.want === "open"
+      links: rows.map((r) => ({ id: r.linkId, partId: r.partId, want: r.want, by: r.want === "open"
         ? (r.sentBy || r.repairedBy || "Shop") : r.repairedBy })),
       defect_statuses: [...groups.values()],
     });

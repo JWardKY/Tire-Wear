@@ -49,7 +49,35 @@ const toDefect = (r) => ({
   repairNote: r.repair_note || "",
   repairHours: r.repair_hours == null ? null : Number(r.repair_hours),
   closedAt: r.closed_at,
+  /* From the driver's DVIR, filled in by the hourly photo job. */
+  photoPath: r.photo_path || "",
+  odometer: r.odometer == null ? null : Number(r.odometer),
+  inspectionType: r.inspection_type || "",
+  photoChecked: !!r.photo_checked_at,
 });
+
+/* The defect a work order was raised from, by its key. Null when the
+   order did not come from a defect, or the defect is gone. */
+export async function defectByKey(key) {
+  if (!key) return null;
+  const { data, error } = await supabase.from("tw_defects").select("*")
+    .eq("defect_key", key).maybeSingle();
+  if (error) throw error;
+  return data ? toDefect(data) : null;
+}
+
+/* Links to DVIR photos, an hour each. The bucket is not public, so a
+   photo is not sitting at an address anybody could guess. One request
+   for the whole board rather than one per row. */
+export async function dvirPhotoLinks(paths = []) {
+  const want = [...new Set(paths.filter(Boolean))];
+  const out = new Map();
+  if (!want.length) return out;
+  const { data, error } = await supabase.storage.from("dvir-photos").createSignedUrls(want, 3600);
+  if (error) throw error;
+  for (const r of data || []) if (r.signedUrl && !r.error) out.set(r.path, r.signedUrl);
+  return out;
+}
 
 export async function listDefects() {
   const rows = await fetchAll("tw_defects", "*");

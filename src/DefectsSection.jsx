@@ -7,6 +7,7 @@ import {
 import * as shop from "./shopData.js";
 import { actorFor, readUnlock } from "./identity.js";
 import { sayOffline } from "./dbError.js";
+import { DvirThumb, dvirLine } from "./DvirPhoto.jsx";
 
 /* ── The Defects section ──────────────────────────────────────────
    A defect is something wrong with a truck: today entered by hand,
@@ -64,6 +65,8 @@ export default function DefectsSection({ who, tab, onBusy, focus, onClearFocus }
   const [busy, setBusy] = useState(false);
   const [defects, setDefects] = useState([]);
   const [dvirs, setDvirs] = useState(new Map());
+  /* Signed links to the drivers' photos, by storage path. */
+  const [photos, setPhotos] = useState(new Map());
   const [vehicles, setVehicles] = useState([]);
   const [adding, setAdding] = useState(false);
   const [repairing, setRepairing] = useState(null);
@@ -81,6 +84,10 @@ export default function DefectsSection({ who, tab, onBusy, focus, onClearFocus }
     setDefects(d);
     setVehicles(v);
     setDvirs(dv);
+    /* After the board, and allowed to fail: a photo is a help, not
+       something the list waits for. */
+    shop.dvirPhotoLinks(d.filter((x) => x.state !== "closed").map((x) => x.photoPath))
+      .then(setPhotos).catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -195,6 +202,7 @@ export default function DefectsSection({ who, tab, onBusy, focus, onClearFocus }
           <div className="grid gap-2">
             {shown.map((d) => (
               <DefectRow key={d.id} d={d} who={who} busy={busy} dvir={dvirs.get(d.id)}
+                photo={photos.get(d.photoPath)}
                 onClaim={() => run(() => shop.claimDefect(d.id, actorNow()))}
                 onRelease={() => run(() => shop.releaseDefect(d.id))}
                 onRepair={() => setRepairing(d)}
@@ -283,7 +291,7 @@ function Badge({ tone, children }) {
   );
 }
 
-function DefectRow({ d, who, busy, dvir, onClaim, onRelease, onRepair, onReopen, onPriority }) {
+function DefectRow({ d, who, busy, dvir, photo, onClaim, onRelease, onRepair, onReopen, onPriority }) {
   const age = daysOld(d.firstReported);
   const mine = d.claimedBy && who && d.claimedBy.toLowerCase() === who.toLowerCase();
   const repaired = d.state === "repaired";
@@ -295,6 +303,7 @@ function DefectRow({ d, who, busy, dvir, onClaim, onRelease, onRepair, onReopen,
         : d.safety === "unsafe" ? C.pull
         : d.severity === "major" ? C.watch : C.line}` }}>
       <div className="flex flex-wrap items-start justify-between" style={{ gap: 10 }}>
+        <DvirThumb url={photo} label={`${d.unit} — ${d.category || "defect"}`} />
         <div style={{ minWidth: 0, flex: 1 }}>
           <div className="flex flex-wrap items-center" style={{ gap: 8 }}>
             <span style={{ fontFamily: FM, fontWeight: 600, fontSize: 15, color: C.green900 }}>
@@ -340,9 +349,9 @@ function DefectRow({ d, who, busy, dvir, onClaim, onRelease, onRepair, onReopen,
               </>
             ) : (
               <>
-                reported {fmtDate(d.firstReported)}
+                reported {d.source === "motive" ? dvirLine(d) : fmtDate(d.firstReported)}
                 {age != null ? ` · ${age} day${age === 1 ? "" : "s"} old` : ""}
-                {d.driver ? ` · ${d.driver}` : ""}
+                {d.source !== "motive" && d.driver ? ` · ${d.driver}` : ""}
                 {d.state === "claimed" ? ` · claimed by ${d.claimedBy}` : ""}
               </>
             )}

@@ -11,7 +11,7 @@
    Add write=1 to actually write.
 
    Query:
-     what=odometer | defects | both | resolve   (default both)
+     what=odometer | defects | both | resolve | photos   (default both)
      field=odometer | true_odometer   (which Motive number to believe)
      since=YYYY-MM-DD                 (defects: how far back, default 14d)
      write=1                          (with the token: actually write)
@@ -33,6 +33,7 @@
                                        how the status=open bug was found)
 */
 import { env, runOdometer, runDefects, rawSample } from "./lib/sync.mjs";
+import { runPhotos } from "./lib/dvirPhotos.mjs";
 import { env as resolveEnv, runResolve } from "./lib/resolve.mjs";
 
 /* Compare without leaking the answer in how long it takes. */
@@ -77,6 +78,12 @@ export default async (req) => {
     /* Not in "both": this one writes to Motive, and a habit of running
        the sync with write=1 should never quietly certify a repair on a
        DOT record. It has to be asked for by name. */
+    /* The hourly photo copy, on demand. It only ever writes our own
+       storage and our own defect rows, so it needs write=1 like the
+       rest and nothing more. */
+    if (what === "photos" && wants)
+      out.photos = await runPhotos(ctx, { budgetMs: 20000,
+        limit: Math.min(Math.max(Number(q.get("limit")) || 40, 1), 100) });
     if (what === "resolve")
       out.resolve = await runResolve(resolveEnv(), {
         write: wants,
