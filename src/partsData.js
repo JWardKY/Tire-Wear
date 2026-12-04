@@ -79,6 +79,27 @@ export async function move(partId, kind, qty, extra = {}, who) {
   );
 }
 
+/* A part taken back off a work order — the wrong one was entered, or
+   fewer were used than issued. It goes back on the shelf, against the
+   same order, so the order's parts net down and the count goes up. An
+   adjust, because the ledger's direction rule keeps "issue" negative
+   and "receive" for a supplier's delivery, and this is neither. */
+export async function returnFromOrder(partId, qty, extra = {}, who) {
+  const n = Math.abs(Number(qty));
+  if (!n) throw new Error("A quantity is needed.");
+  check(
+    await supabase.from("tw_part_txns").insert({
+      part_id: partId,
+      kind: "adjust",
+      qty_delta: n,
+      vehicle_id: extra.vehId || null,
+      work_order: extra.workOrder || null,
+      note: extra.note || null,
+      who,
+    })
+  );
+}
+
 /* A count correction: says what the shelf actually holds, and the log
    records the difference from what we thought. */
 export async function setCount(partId, currentOnHand, countedTo, note, who) {
