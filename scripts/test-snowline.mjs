@@ -44,7 +44,8 @@ ok("an empty box is no line", linesOf({ hours: { a: "", b: "4" } }).length === 1
 
 console.log("\n── what stops it ──");
 ok("no start time", /time you started/.test(whyNotReady({ hours: { a: "4" } }, ctx)));
-ok("no hours", /Put your hours on DT-875 or DT-864/.test(whyNotReady({ start: "03:00", hours: {} }, ctx)));
+ok("no hours", /Put your hours on DT-875, DT-864 or Clays Ferry Shop/.test(whyNotReady({ start: "03:00", hours: {} }, ctx)),
+  whyNotReady({ start: "03:00", hours: {} }, ctx));
 ok("hours that are not a number", /not a number/.test(whyNotReady({ start: "03:00", hours: { a: "four" } }, ctx)));
 ok("a minus figure", /not a number/.test(whyNotReady({ start: "03:00", hours: { a: "-2" } }, ctx)));
 ok("past 18 hours in one run", /two days/.test(whyNotReady({ start: "01:00", hours: { a: "10", b: "9" } }, ctx)));
@@ -72,6 +73,22 @@ ok("no punch that day → the start and finish become the punch",
 ok("a punch already there is left alone", planOf(s, { date: DATE, codes, hasPunch: true }).punch === null);
 ok("snow hours are counted off the card",
   snowHours([...p.entries, { hours: 2, workTypes: ["Repair"] }]) === 8.5);
+
+console.log("\n── shop time on a snow day ──");
+const withShop = planOf({ start: "03:00", hours: { b: "5", shop: "1.5" } }, { date: DATE, codes, hasPunch: false });
+const shopLine = withShop.entries.find((e) => !e.vehId);
+ok("the shop hours are a line of their own", withShop.entries.length === 2 && !!shopLine);
+ok("…with no truck, named Clays Ferry Shop", shopLine?.vehId === "" && shopLine?.unitLabel === "Clays Ferry Shop",
+  JSON.stringify(shopLine));
+ok("…in the shop, not out on the road", shopLine?.where === "shop");
+ok("…charged to the snow job", shopLine?.costCode === "SNOW" && /^100810 — Madison Co\..*Clays Ferry Shop$/.test(shopLine?.jobLocation),
+  shopLine?.jobLocation);
+ok("…marked snow removal", isSnow(shopLine));
+ok("the truck line still has its truck and no label",
+  withShop.entries.find((e) => e.vehId === "b")?.unitLabel === "");
+ok("shop hours alone are enough to save", whyNotReady({ start: "03:00", hours: { shop: "2" } }, ctx) === "");
+ok("…and count toward the punch",
+  planOf({ start: "03:00", hours: { b: "5", shop: "1.5" } }, { date: DATE, codes }).punch.stop === "09:30");
 
 console.log(bad ? `\n${bad} failed` : "\nall good");
 process.exit(bad ? 1 : 0);

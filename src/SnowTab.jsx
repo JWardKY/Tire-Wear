@@ -64,7 +64,7 @@ export default function SnowTab({ date, onDate, mechanicId, entries, vehicles, c
           <div style={{ fontSize: 12.5, color: C.muted, marginTop: 2 }}>
             {lines.length
               ? `${nf(done, 2)} hour${done === 1 ? "" : "s"} of snow removal on this day's card`
-              : "Your start time and the hours on each plow truck. The job and the code are filled in."}
+              : "Your start time and your hours on each plow truck and in the shop. The job and the code are filled in."}
           </div>
         </div>
         <Field label="Day">
@@ -91,23 +91,25 @@ export default function SnowTab({ date, onDate, mechanicId, entries, vehicles, c
         </div>
 
         <div style={{ marginTop: 16 }}>
-          <SectionLabel>Equipment</SectionLabel>
-          {trucks.length === 0 ? (
-            <div style={{ fontSize: 13, color: C.pull, fontWeight: 600 }}>
-              {SNOW.units.join(" and ")} are not on the roster as active units.
+          <SectionLabel>Equipment and shop</SectionLabel>
+          {trucks.length < SNOW.units.length && (
+            <div style={{ fontSize: 13, color: C.pull, fontWeight: 600, marginBottom: 8 }}>
+              {SNOW.units.filter((n) => !trucks.some((v) => v.num === n)).join(" and ")}{" "}
+              {SNOW.units.length - trucks.length === 1 ? "is" : "are"} not on the roster as an active unit.
             </div>
-          ) : (
-            <div className="grid gap-3" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))" }}>
-              {trucks.map((v) => (
+          )}
+          {(
+            <div className="grid gap-3" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))" }}>
+              {[...trucks, { id: SNOW.shop.key, num: SNOW.shop.name, shop: true }].map((v) => (
                 <div key={v.id} style={{ border: `1px solid ${Number(s.hours[v.id]) > 0 ? C.green700 : C.line}`,
                   borderRadius: 8, padding: "12px 14px" }}>
                   <div style={{ fontFamily: FM, fontWeight: 700, fontSize: 18, color: C.green900 }}>
                     {v.num}
                   </div>
                   <div style={{ fontSize: 12, color: C.muted, marginBottom: 8 }}>
-                    {[v.make, v.model].filter(Boolean).join(" ")}
+                    {v.shop ? "Shop time on the snow job" : [v.make, v.model].filter(Boolean).join(" ")}
                   </div>
-                  <Field label={`Hours on ${v.num}`}>
+                  <Field label={v.shop ? `Hours at ${v.num}` : `Hours on ${v.num}`}>
                     <input type="number" min="0" step="0.25" inputMode="decimal"
                       value={s.hours[v.id] ?? ""} placeholder="0"
                       onChange={(e) => setHours(v.id, e.target.value)}
@@ -130,13 +132,13 @@ export default function SnowTab({ date, onDate, mechanicId, entries, vehicles, c
           border: `1px solid ${C.line}`, fontSize: 13.5, lineHeight: 1.55, color: C.ink }}>
           {total > 0 && s.start ? (
             <>
-              Started <b>{sayTime(s.start)}</b>, <b>{nf(total, 2)} hours</b> on the plow
+              Started <b>{sayTime(s.start)}</b>, <b>{nf(total, 2)} hours</b> on snow removal
               {total > 0 && finish && <> — finishing <b>{sayTime(finish)}</b></>}. Charged to
               job <b>{SNOW.job}, {SNOW.place}</b>{code ? <> on code {code.code}</> : null}.
             </>
           ) : (
             <>Charged to job <b>{SNOW.job}, {SNOW.place}</b>. Put in your start time and the hours
-              on each truck you ran.</>
+              on each truck you ran and in the shop.</>
           )}
         </div>
 
@@ -166,7 +168,7 @@ export default function SnowTab({ date, onDate, mechanicId, entries, vehicles, c
           <table style={{ width: "100%", borderCollapse: "collapse" }}>
             <thead>
               <tr>
-                {["Truck", "Hours", "Job", "Note", ""].map((h, i) => (
+                {["Truck / shop", "Hours", "Job", "Note", ""].map((h, i) => (
                   <th key={i} style={{ ...th, textAlign: i === 1 ? "right" : "left" }}>{h}</th>
                 ))}
               </tr>
