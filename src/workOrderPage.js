@@ -37,6 +37,11 @@ export function daysSince(iso, now = Date.now()) {
   return Math.max(0, Math.floor((now - t) / DAY));
 }
 
+/* "2 days ago", and "today" — not "today ago", which is what sticking
+   " ago" on the end of sayAge(0) printed on every job raised that day. */
+export const sayAgo = (days) =>
+  days == null ? "" : days === 0 ? "today" : `${sayAge(days)} ago`;
+
 export function sayAge(days) {
   if (days == null) return "";
   if (days === 0) return "today";
@@ -55,7 +60,7 @@ export function sayStatus(w = {}, now = Date.now()) {
     return {
       tone: "done",
       line: `Finished${w.completedBy ? ` by ${w.completedBy}` : ""}`
-        + (d == null ? "" : d === 0 ? " today" : ` ${sayAge(d)} ago`),
+        + (d == null ? "" : ` ${sayAgo(d)}`),
     };
   }
 
@@ -72,17 +77,23 @@ export function sayStatus(w = {}, now = Date.now()) {
      ever been booked. A job somebody has spent a day on and a job
      nobody has touched read identically otherwise, and they are the
      two most different rows on the board. */
+  /* Or whether the board has it in progress: somebody assigned to it
+     puts it there, and an order page reading "Not started" under a
+     board that says "in progress" is the page contradicting the list
+     it was opened from. Counted from the assignment when no hour has
+     been booked yet. */
   const age = daysSince(w.at, now);
-  if (w.startedAt || w.worked) {
-    const d = daysSince(w.startedAt, now);
+  if (w.startedAt || w.worked || state === "in progress") {
+    const d = daysSince(w.startedAt || w.assignedAt, now);
+    const verb = w.startedAt || w.worked ? "started" : "assigned";
     return {
       tone: "working",
-      line: "In progress" + (d == null ? "" : ` · started ${sayAge(d)} ago`),
+      line: "In progress" + (d == null ? "" : ` · ${verb} ${sayAgo(d)}`),
     };
   }
   return {
     tone: age != null && age >= 7 ? "stale" : "open",
-    line: "Not started" + (age == null ? "" : ` · raised ${sayAge(age)} ago`),
+    line: "Not started" + (age == null ? "" : ` · raised ${sayAgo(age)}`),
   };
 }
 
