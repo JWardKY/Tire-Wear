@@ -739,6 +739,11 @@ function OrderPage({ w, who, roster = [], run, reload, onBack, onIssue, onClose,
                   {d.crew.length ? d.crew.join(", ") : "Nobody yet"}
                 </span>
                 <span className="no-print">
+                  {/* Said in words as well as by an empty picker — "nobody
+                      on it" is the thing a supervisor opens the job to see. */}
+                  {!d.crew.length && (
+                    <span style={{ display: "block", marginBottom: 4 }}>Nobody yet</span>
+                  )}
                   <Crew wo={w} roster={roster} who={who} run={run} reload={reload} />
                 </span>
               </>
