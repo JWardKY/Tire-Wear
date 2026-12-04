@@ -119,13 +119,42 @@ function Orders({ who, run, setErr, focusWo, onClearFocus }) {
     else onClearFocus?.();
   }, [focusWo, wos, filter, onClearFocus]);
 
+  /* The Parts and Done dialogs, drawn on whichever page is showing. They
+     used to be drawn only under the list, so on an order's own page
+     PARTS and DONE set the dialog open and nothing ever drew it — the
+     buttons did nothing at all. */
+  const dialogs = (
+    <>
+      {issuing && (
+        <IssuePartsDialog w={issuing} who={who}
+          onClose={() => setIssuing(null)}
+          onDone={() => {
+            setOpen(issuing.id);
+            setLinesNonce((n) => n + 1);
+            setIssuing(null);
+          }} />
+      )}
+
+      {closing && (
+        <CloseDialog w={closing} onClose={() => setClosing(null)}
+          onDone={(note) => run(async () => {
+            await buy.closeWorkOrder(closing.id, note, who);
+            setClosing(null); await load();
+          })} />
+      )}
+    </>
+  );
+
   const reading = shown.find((w) => w.id === open) || null;
   if (reading) {
     return (
-      <OrderPage key={`${reading.id}:${linesNonce}`} w={reading} who={who}
-        onBack={() => setOpen(null)}
-        onIssue={() => setIssuing(reading)}
-        onClose={() => setClosing(reading)} />
+      <>
+        <OrderPage key={`${reading.id}:${linesNonce}`} w={reading} who={who}
+          onBack={() => setOpen(null)}
+          onIssue={() => setIssuing(reading)}
+          onClose={() => setClosing(reading)} />
+        {dialogs}
+      </>
     );
   }
 
@@ -238,23 +267,7 @@ function Orders({ who, run, setErr, focusWo, onClearFocus }) {
           })} />
       )}
 
-      {issuing && (
-        <IssuePartsDialog w={issuing} who={who}
-          onClose={() => setIssuing(null)}
-          onDone={() => {
-            setOpen(issuing.id);
-            setLinesNonce((n) => n + 1);
-            setIssuing(null);
-          }} />
-      )}
-
-      {closing && (
-        <CloseDialog w={closing} onClose={() => setClosing(null)}
-          onDone={(note) => run(async () => {
-            await buy.closeWorkOrder(closing.id, note, who);
-            setClosing(null); await load();
-          })} />
-      )}
+      {dialogs}
     </>
   );
 }

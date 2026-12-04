@@ -18,8 +18,9 @@
    Needs nothing: no database, no browser.
 */
 import {
-  daysSince, sayAge, sayStatus, crewOf, byDay, whatWasDone, packet,
+  daysSince, sayAge, sayAgo, sayStatus, crewOf, byDay, whatWasDone, packet,
 } from "../src/workOrderPage.js";
+import { dayOf } from "../src/day.js";
 
 let bad = 0;
 const ok = (l, v, got) => {
@@ -62,6 +63,25 @@ ok("started says when", /In progress/.test(st.line) && /3 days/.test(st.line), s
 st = sayStatus({ state: "open", at: ago(4), worked: true }, NOW);
 ok("an hour booked counts as started even with the state left open",
   st.tone === "working", st);
+
+/* Assigned puts it "in progress" on the board. The page said "Not
+   started · raised today ago" under that same board. */
+st = sayStatus({ state: "in progress", at: ago(0), assignedAt: ago(0) }, NOW);
+ok("in progress on the board is in progress on the page", /^In progress/.test(st.line), st);
+ok("…counted from the assignment", /assigned today/.test(st.line), st);
+st = sayStatus({ state: "open", at: ago(0) }, NOW);
+ok("raised today says today — not \"today ago\"", st.line === "Not started · raised today", st);
+st = sayStatus({ state: "done", completedAt: ago(0), completedBy: "Sam" }, NOW);
+ok("finished today says today", st.line === "Finished by Sam today", st);
+ok("days say ago", sayAgo(3) === "3 days ago" && sayAgo(0) === "today" && sayAgo(null) === "");
+
+console.log("\nthe shop's date of a timestamp:");
+ok("a plain date is left alone", dayOf("2026-12-04") === "2026-12-04");
+ok("a morning timestamp is that day", dayOf("2026-12-04T15:22:01.126836+00:00") === "2026-12-04");
+/* 9 p.m. Eastern on the 4th is 02:00 UTC on the 5th. */
+ok("a 9 p.m. job is that evening, not tomorrow", dayOf("2026-12-05T02:00:00Z") === "2026-12-04",
+  dayOf("2026-12-05T02:00:00Z"));
+ok("nothing is nothing", dayOf(null) === "" && dayOf("") === "");
 
 st = sayStatus({ state: "hold", holdReason: "waiting on parts", holdSince: ago(6) }, NOW);
 ok("on hold names the reason", /waiting on parts/.test(st.line), st);

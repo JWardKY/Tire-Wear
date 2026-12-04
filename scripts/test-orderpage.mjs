@@ -144,6 +144,32 @@ ok("it says in progress, not just 'open'", /In progress/i.test(t),
 ok("…and who is on it, both of them",
   /Dylan Barnes/.test(t) && /Tyler Coffey/.test(t));
 ok("…and who raised it", /Jason Ward/.test(t));
+/* created_at is a timestamp. It printed as "09/25T12:00:00Z/26" when the
+   date formatter was handed it whole. */
+ok("…and when, as a date", /Raised\s+09\/25\/26/.test(t),
+  (t.match(/Raised[^\n]*/) || [""])[0]);
+ok("…with no raw timestamp anywhere on it", !/T\d\d:\d\d:\d\d/.test(t),
+  (t.match(/[^\n]*T\d\d:\d\d:\d\d[^\n]*/) || [""])[0]);
+
+/* PARTS and DONE on the order's own page set a dialog open that was only
+   ever drawn under the list — both buttons did nothing. */
+console.log("\n── the buttons on the order's own page ──");
+await page.getByRole("button", { name: "PARTS", exact: true }).first().click();
+await page.waitForTimeout(600);
+t = await page.locator("body").innerText();
+ok("PARTS opens the parts dialog", new RegExp(`Issue parts to ${WO}`).test(t), t.slice(-400));
+ok("…without leaving the order", /What needs doing/i.test(t));
+await page.getByRole("button", { name: "CANCEL", exact: true }).first().click();
+await page.waitForTimeout(400);
+await page.getByRole("button", { name: "DONE", exact: true }).first().click();
+await page.waitForTimeout(600);
+t = await page.locator("body").innerText();
+ok("DONE opens the close dialog", new RegExp(`Close ${WO}`).test(t), t.slice(-400));
+await page.getByRole("button", { name: "CANCEL", exact: true }).first().click();
+await page.waitForTimeout(400);
+t = await page.locator("body").innerText();
+ok("…and cancelling leaves the order open", !new RegExp(`Close ${WO}`).test(t)
+  && /What needs doing/i.test(t));
 
 console.log("\n── what has been done, in their own words ──");
 ok("the first day's work", /Pulled both duals/.test(t));
@@ -226,6 +252,8 @@ ok("it says nothing is booked to it yet", /Nothing booked to this order yet/i.te
   (t.match(/[^\n]*Nothing booked[^\n]*/i) || [""])[0]);
 ok("…and that nobody is on it", /Nobody yet/i.test(t));
 ok("…and how long it has been sitting", /Not started/i.test(t),
+  (t.match(/Not started[^\n]*/) || [""])[0]);
+ok("…said properly — never \"today ago\"", !/today ago/.test(t),
   (t.match(/Not started[^\n]*/) || [""])[0]);
 ok("no empty totals are printed", !/Total labour/.test(t) && !/Total parts/.test(t));
 

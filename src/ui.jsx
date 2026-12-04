@@ -12,10 +12,16 @@ import { C, FD, FB, FM } from "./theme.js";
 /* ── Small helpers ────────────────────────────────────────────── */
 /* The shop's date lives in its own module — see day.js. */
 export { todayISO } from "./day.js";
+import { dayOf } from "./day.js";
 export const nf = (n, d = 0) =>
   n === null || n === undefined || !isFinite(n) ? "—"
     : Number(n).toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d });
-export const fmtDate = (s) => (s ? s.slice(5).replace("-", "/") + "/" + s.slice(2, 4) : "—");
+/* MM/DD/YY. Takes a date or a whole timestamp — a timestamp is put on
+   the shop's day first (dayOf), rather than sliced as if it were one. */
+export const fmtDate = (v) => {
+  const s = dayOf(v);
+  return s ? s.slice(5).replace("-", "/") + "/" + s.slice(2, 4) : "—";
+};
 
 export function toCSV(rows) {
   return rows.map((r) => r.map((c) => {
