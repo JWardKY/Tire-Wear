@@ -106,6 +106,7 @@ ok("it asks for the start time", (await page.getByLabel("Start time for the day"
 ok("it offers DT-875", (await page.getByLabel("Hours on DT-875").count()) === 1);
 ok("…and DT-864", (await page.getByLabel("Hours on DT-864").count()) === 1);
 ok("…and no other truck", (await page.getByLabel("Hours on DT-899").count()) === 0);
+ok("…and Clays Ferry Shop", (await page.getByLabel("Hours at Clays Ferry Shop").count()) === 1);
 const go = page.getByRole("button", { name: "Put it on my card" });
 ok("nothing to save yet", await go.isDisabled());
 
@@ -117,10 +118,11 @@ ok("it says the start time will be the punch", /your start time and finish becom
 await page.getByLabel("Start time for the day").fill("03:00");
 await page.getByLabel("Hours on DT-875").fill("5");
 await page.getByLabel("Hours on DT-864").fill("3.5");
+await page.getByLabel("Hours at Clays Ferry Shop").fill("1");
 await page.getByLabel("What was done").fill("Plowed and salted Route 52");
 await page.waitForTimeout(400);
 t = await page.locator("body").innerText();
-ok("it reads the run back", /Started 3:00 AM, 8\.50 hours on the plow — finishing 11:30 AM/.test(t.replace(/\s+/g, " ")),
+ok("it reads the run back", /Started 3:00 AM, 9\.50 hours on snow removal — finishing 12:30 PM/.test(t.replace(/\s+/g, " ")),
   (t.match(/Started[^\n]*/) || [""])[0]);
 ok("…charged to the job", /Charged to job 100810, Madison Co\. on code SNOW/.test(t.replace(/\s+/g, " ")));
 ok("the save is free", !(await go.isDisabled()));
@@ -130,10 +132,14 @@ await page.waitForTimeout(1800);
 const posts = (table) => writes.filter((w) => w.table === table && w.method === "POST")
   .flatMap((w) => [].concat(w.body));
 let lines = posts("tw_time_entries");
-ok("a line per truck", lines.length === 2, JSON.stringify(lines));
+ok("a line per truck, and one for the shop", lines.length === 3, JSON.stringify(lines));
 ok("…on the SNOW code", lines.every((l) => l.cost_code === "SNOW"));
 ok("…on the day of the run", lines.every((l) => l.work_date === RUN));
-ok("…out on the job", lines.every((l) => l.where_worked === "field"));
+ok("…the trucks out on the job", lines.filter((l) => l.vehicle_id).every((l) => l.where_worked === "field"));
+const shopLine = lines.find((l) => !l.vehicle_id);
+ok("the shop line is Clays Ferry Shop, in the shop, on the snow job",
+  shopLine?.unit_label === "Clays Ferry Shop" && shopLine.where_worked === "shop"
+  && shopLine.cost_code === "SNOW" && shopLine.hours === 1, JSON.stringify(shopLine));
 ok("…with job 100810 Madison Co. on it", lines.every((l) => /^100810 — Madison Co\./.test(l.job_location)));
 ok("…marked snow removal", lines.every((l) => (l.work_types || []).includes("Snow removal")));
 const by = Object.fromEntries(lines.map((l) => [l.vehicle_id, l]));
@@ -143,10 +149,10 @@ ok("DT-875 ran first, from 3:00", by.v875?.stints?.[0]?.start === new Date(`${RU
   JSON.stringify(by.v875?.stints));
 const punch = posts("tw_shifts");
 ok("the day got its punch", punch.length === 1, JSON.stringify(punch));
-ok("…3:00 to 11:30", punch[0]?.started_at === new Date(`${RUN}T03:00:00`).toISOString()
-  && punch[0]?.ended_at === new Date(`${RUN}T11:30:00`).toISOString(), JSON.stringify(punch[0]));
+ok("…3:00 to 12:30", punch[0]?.started_at === new Date(`${RUN}T03:00:00`).toISOString()
+  && punch[0]?.ended_at === new Date(`${RUN}T12:30:00`).toISOString(), JSON.stringify(punch[0]));
 t = await page.locator("body").innerText();
-ok("it says so", /8\.50 hours on job 100810 are on your card, clocked 3:00 AM to 11:30 AM/.test(t),
+ok("it says so", /9\.50 hours on job 100810 are on your card, clocked 3:00 AM to 12:30 PM/.test(t),
   (t.match(/[^\n]*on your card[^\n]*/) || [""])[0]);
 ok("the lines show under the form", /Snow removal on this day/i.test(t) && /DT-875/.test(t));
 
@@ -160,7 +166,7 @@ await page.getByLabel("Hours on DT-864").fill("4");
 await page.waitForTimeout(300);
 await go.click();
 await page.waitForTimeout(1500);
-ok("the hours go on", posts("tw_time_entries").length === 3);
+ok("the hours go on", posts("tw_time_entries").length === 4);
 ok("no second punch", posts("tw_shifts").length === 1, JSON.stringify(posts("tw_shifts")));
 
 ok("nothing threw", crashes.length === 0, crashes.join(" | "));

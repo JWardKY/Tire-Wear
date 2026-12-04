@@ -28,14 +28,17 @@ export async function listVendors() {
   return rows.map((v) => ({
     id: v.id, name: v.name, email: v.email || "", cc: v.cc || "",
     phone: v.phone || "", account: v.account || "", note: v.note || "",
+    /* The salesman: who the shop actually rings. */
+    repName: v.rep_name || "", repCell: v.rep_cell || "",
     active: !!v.active,
   }));
 }
 
 export async function saveVendor(v) {
   const row = {
-    name: v.name.trim(), email: v.email || null, cc: v.cc || null,
-    phone: v.phone || null, account: v.account || null, note: v.note || null,
+    name: v.name.trim(), email: v.email?.trim() || null, cc: v.cc?.trim() || null,
+    phone: v.phone?.trim() || null, account: v.account?.trim() || null, note: v.note || null,
+    rep_name: v.repName?.trim() || null, rep_cell: v.repCell?.trim() || null,
     active: v.active !== false,
   };
   if (v.id) check(await supabase.from("tw_vendors").update(row).eq("id", v.id));
@@ -128,6 +131,10 @@ export async function listOrders(limit = 60) {
     email: o.vendor_email || "", sentHow: o.sent_how || "", state: o.state,
     total: Number(o.total), note: o.note || "", who: o.ordered_by || "",
     at: o.ordered_at,
+    /* Emailed with a confirm link, and whether the vendor pressed it. */
+    emailedAt: o.emailed_at, emailedTo: o.emailed_to || "",
+    confirmedAt: o.confirmed_at, confirmedName: o.confirmed_name || "",
+    confirmedNote: o.confirmed_note || "",
   }));
 }
 
@@ -147,6 +154,36 @@ export const receiveLine = (lineId, qty, who) =>
   rpc("tw_receive_po_line", { p_line_id: lineId, p_qty: Number(qty), p_who: who });
 
 /* ── Sending it ────────────────────────────────────────────────── */
+
+/* Emails an order to its vendor with a confirm link, through the
+   po-send function (which reads everything it sends from the database).
+   Comes back { sent: true } or, with no mailbox set up yet,
+   { sent: false, to, cc, subject, text } for the person's own mail
+   program — the confirm link is in the text either way. */
+export async function sendToVendor(poId) {
+  const r = await fetch("/.netlify/functions/po-send", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ poId }),
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || !j.ok) throw new Error(j.error || `The order did not send (${r.status}).`);
+  return j;
+}
+
+/* After the person's own mail program has opened with the order in it. */
+export async function markEmailed(poId, to) {
+  await fetch("/.netlify/functions/po-send", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ poId, emailed: true, to }),
+  }).catch(() => {});
+}
+
+/* A mailto for the fallback, from what po-send handed back. */
+export function mailtoFrom(r) {
+  const cc = r.cc?.length ? `&cc=${encodeURIComponent(r.cc.join(","))}` : "";
+  return `mailto:${encodeURIComponent((r.to || []).join(","))}?subject=${encodeURIComponent(r.subject || "")}${cc}`
+    + `&body=${encodeURIComponent(r.text || "")}`;
+}
 
 /* Outlook truncates a mailto well before the 2048 the spec allows, and
    a silently cut-off purchase order is worse than no purchase order.

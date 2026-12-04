@@ -3020,3 +3020,19 @@ insert into tw_cost_codes (code, name, code_group, active, sort_order, job_numbe
 values ('SNOW', 'Snow Removal — Madison Co.', 'Other', true, 65, '100810.', 'Madison Co. Snow Removal')
 on conflict (code) do update set name = excluded.name, job_number = excluded.job_number,
   job_name = excluded.job_name, active = true;
+
+-- ── Vendors: the salesman, and orders the vendor confirms ──────────
+-- The salesman is who the shop actually calls. An order emailed to the
+-- vendor carries a link; the vendor presses Confirm on the page it opens
+-- (netlify/functions/po-confirm.mjs) and the order shows it was received.
+-- Only a hash of the link's token is stored, so reading this table does
+-- not hand anybody a working confirm link.
+alter table tw_vendors add column if not exists rep_name text;
+alter table tw_vendors add column if not exists rep_cell text;
+
+alter table tw_purchase_orders add column if not exists emailed_at timestamptz;
+alter table tw_purchase_orders add column if not exists emailed_to text;
+alter table tw_purchase_orders add column if not exists confirm_token_hash text;
+alter table tw_purchase_orders add column if not exists confirmed_at timestamptz;
+alter table tw_purchase_orders add column if not exists confirmed_name text;
+alter table tw_purchase_orders add column if not exists confirmed_note text;

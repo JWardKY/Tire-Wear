@@ -31,7 +31,13 @@ export const SNOW = {
   place: "Madison Co.",
   /* The plow trucks. In this order on the screen. */
   units: ["DT-875", "DT-864"],
+  /* Shop time on a snow day — plows on, salt loaded — is part of the
+     snow job too, so it charges to 100810 like the trucks; it is filed
+     as shop work at Clays Ferry rather than against a truck. */
+  shop: { key: "shop", name: "Clays Ferry Shop" },
 };
+
+export const isShopLine = (vehId) => vehId === SNOW.shop.key;
 
 export const JOB_LINE = `${SNOW.job} — ${SNOW.place} snow removal`;
 
@@ -105,7 +111,7 @@ export function whyNotReady(s = {}, { codes = [], date, nowMs = Date.now() } = {
   });
   if (bad) return "An hours box has something in it that is not a number of hours";
   const total = totalOf(s);
-  if (!total) return `Put your hours on ${SNOW.units.join(" or ")}`;
+  if (!total) return `Put your hours on ${SNOW.units.join(", ")} or ${SNOW.shop.name}`;
   if (total > HOURS_CAP)
     return `That is ${total} hours in one run. Past ${HOURS_CAP}, enter it as two days — `
       + "one punch cannot be longer than that";
@@ -135,12 +141,15 @@ export function planOf(s = {}, { date, codes = [], hasPunch = false } = {}) {
     const from = at;
     const to = new Date(from.getTime() + l.hours * 3600000);
     at = to;
+    const shop = isShopLine(l.vehId);
     return {
       date,
-      vehId: l.vehId,
-      /* Out on the roads, not in the shop and not a breakdown call. */
-      where: "field",
-      jobLocation: JOB_LINE,
+      vehId: shop ? "" : l.vehId,
+      /* The shop line has no truck; its home is the shop, named. */
+      unitLabel: shop ? SNOW.shop.name : "",
+      /* Out on the roads — or, for the shop line, in the shop. */
+      where: shop ? "shop" : "field",
+      jobLocation: shop ? `${JOB_LINE} · ${SNOW.shop.name}` : JOB_LINE,
       hours: Math.round(l.hours * 100) / 100,
       costCode: code?.code,
       workTypes: [SNOW.type],

@@ -337,6 +337,12 @@
       "unit_cost"
     ],
     "tw_purchase_orders": [
+      "confirm_token_hash",
+      "confirmed_at",
+      "confirmed_name",
+      "confirmed_note",
+      "emailed_at",
+      "emailed_to",
       "id",
       "note",
       "ordered_at",
@@ -570,7 +576,9 @@
       "id",
       "name",
       "note",
-      "phone"
+      "phone",
+      "rep_cell",
+      "rep_name"
     ],
     "tw_work_history": [
       "at",

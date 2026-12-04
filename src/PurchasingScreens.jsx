@@ -22,6 +22,7 @@ export function OrderScreen({ rows, who, run, busy }) {
   const [sending, setSending] = useState(null);
   const [adding, setAdding] = useState(false);
   const [receiving, setReceiving] = useState(null);
+  const [said, setSaid] = useState("");
 
   const load = useCallback(async () => {
     const [v, o] = await Promise.all([buy.partVendors(), buy.listOrders()]);
@@ -123,10 +124,15 @@ export function OrderScreen({ rows, who, run, busy }) {
 
       <div style={{ marginTop: 26 }}>
         <SectionLabel>Orders sent</SectionLabel>
+        {said && (
+          <div style={{ background: C.paper, border: `1px solid ${C.line}`, borderRadius: 4,
+            padding: "8px 12px", fontSize: 13, margin: "8px 0" }}>{said}</div>
+        )}
         <div style={{ overflowX: "auto", marginTop: 8 }}>
           <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
             <thead><tr>
               <th style={th}>PO</th><th style={th}>Vendor</th><th style={th}>Sent</th>
+              <th style={th}>Vendor confirmed</th>
               <th style={th}>State</th><th style={th}>Total</th><th style={th}></th>
             </tr></thead>
             <tbody>
@@ -135,6 +141,17 @@ export function OrderScreen({ rows, who, run, busy }) {
                   <td style={{ ...td, fontFamily: "monospace" }}>{o.po}</td>
                   <td style={td}>{o.vendor}</td>
                   <td style={td}>{fmtDate(o.at.slice(0, 10))}</td>
+                  <td style={{ ...td, maxWidth: 280 }}>
+                    <Confirmation o={o} busy={busy} onSend={() => run(async () => {
+                      const s = await buy.sendToVendor(o.id);
+                      if (!s.sent) {
+                        window.location.href = buy.mailtoFrom(s);
+                        await buy.markEmailed(o.id, (s.to || []).join(", "));
+                        setSaid(`${o.po} opened in your mail program with the confirm link — press Send there.`);
+                      } else setSaid(`${o.po} emailed to ${(s.to || []).join(", ")}.`);
+                      await load();
+                    })} />
+                  </td>
                   <td style={td}>
                     <span style={{ color: o.state === "received" ? C.good
                                         : o.state === "cancelled" ? C.muted : C.watch }}>
@@ -150,7 +167,7 @@ export function OrderScreen({ rows, who, run, busy }) {
                 </tr>
               ))}
               {!orders.length && (
-                <tr><td style={{ ...td, color: C.muted }} colSpan={6}>
+                <tr><td style={{ ...td, color: C.muted }} colSpan={7}>
                   No orders yet.
                 </td></tr>
               )}
@@ -166,8 +183,9 @@ export function OrderScreen({ rows, who, run, busy }) {
 
       {sending && (
         <SendOrder group={sending} who={who} onClose={() => setSending(null)}
-          onSent={async (ids) => {
+          onSent={async (ids, message) => {
             setSending(null);
+            if (message) setSaid(message);
             setDraft((d) => { const n = { ...d }; ids.forEach((i) => delete n[i]); return n; });
             await load();
           }} run={run} />
@@ -178,6 +196,49 @@ export function OrderScreen({ rows, who, run, busy }) {
           onDone={async () => { setReceiving(null); await load(); }} run={run} />
       )}
     </>
+  );
+}
+
+/* Where an order stands with the vendor: confirmed (by whom, and what
+   they said), emailed and waiting, or never emailed. Send or resend from
+   here — a resend makes a new link and the old one stops working. */
+function Confirmation({ o, busy, onSend }) {
+  const when = (iso) => (iso ? `${fmtDate(iso)} ${new Date(iso).toLocaleTimeString("en-US",
+    { hour: "numeric", minute: "2-digit", timeZone: "America/New_York" })}` : "");
+  if (o.confirmedAt) {
+    return (
+      <div>
+        <span style={{ color: C.good, fontWeight: 700 }}>Confirmed</span>{" "}
+        <span style={{ color: C.muted, fontSize: 12 }}>
+          {when(o.confirmedAt)}{o.confirmedName ? ` · ${o.confirmedName}` : ""}
+        </span>
+        {o.confirmedNote && (
+          <div style={{ fontSize: 12, color: C.ink, marginTop: 2 }}>“{o.confirmedNote}”</div>
+        )}
+      </div>
+    );
+  }
+  const open = o.state !== "cancelled" && o.state !== "received";
+  return (
+    <div>
+      {o.emailedAt ? (
+        <span style={{ color: C.watch, fontWeight: 600 }}>Waiting</span>
+      ) : (
+        <span style={{ color: C.muted }}>Not emailed</span>
+      )}
+      {o.emailedAt && (
+        <span style={{ color: C.muted, fontSize: 12 }}> · emailed {when(o.emailedAt)}</span>
+      )}
+      {open && o.email && (
+        <div>
+          <button disabled={busy} onClick={onSend} className="text-link"
+            style={{ background: "none", border: 0, padding: 0, cursor: "pointer",
+              color: C.green700, textDecoration: "underline", fontSize: 12.5 }}>
+            {o.emailedAt ? "Resend" : "Email it to them"}
+          </button>
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -228,7 +289,34 @@ function SendOrder({ group, who, onClose, onSent, run }) {
   const commit = (how) => run(async () => {
     const r = await buy.commitOrder(group, how, who);
     if (!r?.ok) throw new Error(r?.error || "The order did not save.");
-    await onSent(group.lines.map((l) => l.part.id));
+    await onSent(group.lines.map((l) => l.part.id), `${r.po_number} recorded as ordered.`);
+  });
+
+  /* Record it, then email it with the confirm link. With no mailbox set
+     up yet the function hands the email back, and the person's own mail
+     program opens with it — confirm link included — so the vendor can
+     still confirm. Recorded first: an order that went out and was not
+     recorded is the one that gets ordered twice. */
+  const send = () => run(async () => {
+    const r = await buy.commitOrder(group, "email", who);
+    if (!r?.ok) throw new Error(r?.error || "The order did not save.");
+    const ids = group.lines.map((l) => l.part.id);
+    let s;
+    try { s = await buy.sendToVendor(r.id); }
+    catch (e) {
+      await onSent(ids, `${r.po_number} is recorded, but the email did not go: ${e.message}. `
+        + "Send it again from Orders sent.");
+      return;
+    }
+    if (!s.sent) {
+      window.location.href = buy.mailtoFrom(s);
+      await buy.markEmailed(r.id, (s.to || []).join(", "));
+      await onSent(ids, `${r.po_number} opened in your mail program with the confirm link in it — `
+        + "press Send there. (The app cannot send by itself until IT sets up its mailbox.)");
+      return;
+    }
+    await onSent(ids, `${r.po_number} emailed to ${(s.to || []).join(", ")}. `
+      + "It shows here as confirmed when they press the link.");
   });
 
   return (
@@ -259,13 +347,15 @@ function SendOrder({ group, who, onClose, onSent, run }) {
           try { await navigator.clipboard.writeText(mail?.body || ""); setCopied(true); }
           catch { setCopied(false); }
         }}>{copied ? "COPIED" : "COPY THE ORDER"}</Btn>
-        {group.email && !mail?.tooLong && (
-          <Btn onClick={() => { window.location.href = mail.url; commit("email"); }}>
-            EMAIL IT AND RECORD
-          </Btn>
-        )}
-        <Btn onClick={() => commit("manual")}>RECORD AS ORDERED</Btn>
+        <Btn tone="ghost" onClick={() => commit("manual")}>RECORD ONLY — PHONED IN</Btn>
+        {group.email && <Btn onClick={send}>SEND TO VENDOR</Btn>}
       </div>
+      {group.email && (
+        <p style={{ color: C.muted, fontSize: 12, marginBottom: 4 }}>
+          <b>Send to vendor</b> emails it to {group.email} with a <b>Confirm we received this
+          order</b> link. When they press it, the order shows here as confirmed.
+        </p>
+      )}
       <p style={{ color: C.muted, fontSize: 11.5, marginBottom: 0 }}>
         Recording it moves these quantities to <b>on order</b> so nobody orders
         them twice. It does not change what is on the shelf — that happens when
@@ -355,13 +445,17 @@ export function VendorScreen({ rows, run }) {
       <div style={{ overflowX: "auto", marginBottom: 26 }}>
         <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
           <thead><tr>
-            <th style={th}>Name</th><th style={th}>Orders to</th>
-            <th style={th}>Phone</th><th style={th}></th>
+            <th style={th}>Name</th><th style={th}>Salesman</th><th style={th}>Cell</th>
+            <th style={th}>Orders to</th><th style={th}>Office</th><th style={th}></th>
           </tr></thead>
           <tbody>
             {vendors.map((v) => (
               <tr key={v.id} style={{ opacity: v.active ? 1 : 0.5 }}>
                 <td style={td}>{v.name}</td>
+                <td style={td}>{v.repName || "—"}</td>
+                <td style={{ ...td, whiteSpace: "nowrap" }}>
+                  {v.repCell ? <a href={`tel:${v.repCell.replace(/[^\d+]/g, "")}`}>{v.repCell}</a> : "—"}
+                </td>
                 <td style={{ ...td, color: v.email ? C.ink : C.watch }}>
                   {v.email || "no email — orders have to be copied out"}
                 </td>
@@ -372,7 +466,7 @@ export function VendorScreen({ rows, run }) {
               </tr>
             ))}
             {!vendors.length && (
-              <tr><td style={{ ...td, color: C.muted }} colSpan={4}>
+              <tr><td style={{ ...td, color: C.muted }} colSpan={6}>
                 No vendors yet. Orders cannot be routed until there is at least one.
               </td></tr>
             )}
@@ -430,19 +524,41 @@ function VendorDialog({ v, onClose, onSave }) {
   const [f, setF] = useState({
     id: v.id, name: v.name || "", email: v.email || "", cc: v.cc || "",
     phone: v.phone || "", account: v.account || "", note: v.note || "",
+    repName: v.repName || "", repCell: v.repCell || "",
     active: v.active !== false,
   });
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
+  /* Loose on purpose — one @ and a dot after it. A typo here is an order
+     that never arrives, so it is worth a word before Save. */
+  const badEmail = (s) => s.trim() && s.split(/[;,]/).some((a) => a.trim() && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(a.trim()));
+  const wrong = badEmail(f.email) ? "The order email does not look like an email address."
+    : badEmail(f.cc) ? "A copy-to address does not look like an email address." : "";
   return (
-    <Modal title={v.id ? "Edit vendor" : "Add a vendor"} onClose={onClose}>
-      <Field label="Name"><input style={inp} value={f.name} autoFocus onChange={set("name")} /></Field>
-      <Field label="Orders go to"><input style={inp} type="email" value={f.email} onChange={set("email")} /></Field>
-      <Field label="Copy to"><input style={inp} type="email" value={f.cc} onChange={set("cc")} /></Field>
-      <Field label="Phone"><input style={inp} value={f.phone} onChange={set("phone")} /></Field>
-      <Field label="Our account number"><input style={inp} value={f.account} onChange={set("account")} /></Field>
+    <Modal title={v.id ? "Edit vendor" : "Add a vendor"} onClose={onClose} width={620}>
+      <Field label="Name"><input style={inp} value={f.name} autoFocus onChange={set("name")}
+        placeholder="Rush Truck Center" /></Field>
+      <div className="grid gap-3" style={{ gridTemplateColumns: "1fr 1fr", marginTop: 4 }}>
+        <Field label="Salesman"><input style={inp} value={f.repName} onChange={set("repName")}
+          placeholder="who you call" /></Field>
+        <Field label="Salesman's cell"><input style={inp} type="tel" value={f.repCell}
+          onChange={set("repCell")} placeholder="859-555-0100" /></Field>
+      </div>
+      <Field label="Email — orders go to"><input style={inp} type="email" value={f.email}
+        onChange={set("email")} placeholder="orders@vendor.com" /></Field>
+      <Field label="Copy to"><input style={inp} value={f.cc} onChange={set("cc")}
+        placeholder="optional — more than one, separate with commas" /></Field>
+      <div className="grid gap-3" style={{ gridTemplateColumns: "1fr 1fr" }}>
+        <Field label="Office phone"><input style={inp} type="tel" value={f.phone} onChange={set("phone")} /></Field>
+        <Field label="Our account number"><input style={inp} value={f.account} onChange={set("account")} /></Field>
+      </div>
+      {wrong && <p style={{ color: C.pull, fontSize: 12.5, fontWeight: 600 }}>{wrong}</p>}
+      <p style={{ color: C.muted, fontSize: 12, lineHeight: 1.5 }}>
+        Orders are emailed to the order address with a <b>Confirm we received this order</b> link,
+        and copied to the copy-to list. Replies come back to whoever placed the order.
+      </p>
       <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
         <Btn tone="ghost" onClick={onClose}>CANCEL</Btn>
-        <Btn disabled={!f.name.trim()} onClick={() => onSave(f)}>SAVE</Btn>
+        <Btn disabled={!f.name.trim() || !!wrong} onClick={() => onSave(f)}>SAVE</Btn>
       </div>
     </Modal>
   );
