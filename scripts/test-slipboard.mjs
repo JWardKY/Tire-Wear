@@ -1,0 +1,179 @@
+/* Scanning a slip onto a work order, in a real browser at iPad size.
+   ─────────────────────────────────────────────────────────────────
+   scripts/test-slip.mjs holds the reading and matching rules. This
+   drives the screen: SCAN A SLIP on an order's page, a photo chosen,
+   the reading shown line by line against the catalog, a guess left for
+   the person, a new part given a shop, and ADD sending exactly the
+   ticked lines to tw_apply_slip with the photo stored first.
+
+   The photo reader and photo storage are faked here; no key is needed.
+
+   Run the built app first:
+     VITE_SUPABASE_URL=https://example.supabase.co \
+     VITE_SUPABASE_ANON_KEY=placeholder npm run build
+     npx vite preview --port 4173 &
+     node scripts/test-slipboard.mjs
+*/
+import { chromium, devices } from "playwright-core";
+import { fakeRest, CHROME } from "./_fakerest.mjs";
+
+const URL_ = process.env.APP_URL || "http://localhost:4173/";
+let bad = 0;
+const ok = (l, v, d) => { if (!v) bad++; console.log(`${v ? " ok " : " !! "} ${l}${!v && d ? ` — ${d}` : ""}`); };
+
+const WHO = "pat.testmechanic@theallen.com";
+const rows = {
+  tw_vehicles: [{ id: "v1807", number: "DT-1807", make: "Mack", model: "Granite", model_year: "2022",
+    division: "DT", axle_config: "dump12", motive_vehicle_id: null, motive_asset_id: null,
+    active: true, notes: null, created_at: "2026-01-01", updated_at: "2026-01-01" }],
+  tw_mechanics: [{ id: "m1", name: "Sam Testmechanic", email: "sam@theallen.com", active: true, pin_set: true, role: "mechanic" }],
+  tw_work_orders: [{ id: "w1", wo_number: "WO-26-0199", kind: "other", source_key: "manual:w1",
+    vehicle_id: "v1807", unit_number: "DT-1807", title: "Oil leak", detail: null, priority: "normal",
+    state: "done", assigned_to: null, assigned_name: null, assigned_at: null, started_at: null,
+    completed_at: "2026-12-02T15:00:00Z", completed_by: "Sam Testmechanic", completion_note: "Gasket",
+    created_by: "Sam", created_at: "2026-12-01T15:00:00Z", updated_at: "2026-12-01T15:00:00Z",
+    hold_reason: null, hold_since: null }],
+  tw_work_order_crew: [],
+  tw_parts: [], tw_part_txns: [],
+  tw_parts_reorder: [
+    { id: "p1", part_number: "LF3000", name: "Lube filter", shop: "Main", category: null, uom: "each",
+      on_hand: 4, allocated: 0, on_order: 0, available: 4, min_qty: 2, max_qty: 6, bin: null,
+      unit_cost: 16.5, tags: null, tracked: true, active: true, stock_state: "ok", suggested_order: null },
+    { id: "p2", part_number: "FF5052", name: "Fuel filter", shop: "Main", category: null, uom: "each",
+      on_hand: 1, allocated: 0, on_order: 0, available: 1, min_qty: null, max_qty: null, bin: null,
+      unit_cost: 22.5, tags: null, tracked: true, active: true, stock_state: "ok", suggested_order: null },
+    { id: "p3", part_number: "X1", name: "Other", shop: "HT-1294", category: null, uom: "each",
+      on_hand: 0, allocated: 0, on_order: 0, available: 0, min_qty: null, max_qty: null, bin: null,
+      unit_cost: 1, tags: null, tracked: true, active: true, stock_state: "ok", suggested_order: null },
+  ],
+  tw_vendors: [{ id: "v1", name: "NAPA Auto Parts", email: null, cc: null, phone: null, account: null,
+    note: null, rep_name: null, rep_cell: null, active: true, created_at: "2026-01-01" }],
+  tw_slips: [],
+  tw_time_entries: [], tw_hours: [], tw_work_log: [], tw_defects: [], tw_defects_open: [],
+  tw_shifts: [], tw_shift_days: [], tw_on_clock: [], tw_timecard_days: [], tw_cost_codes: [],
+  tw_pm_programs: [], tw_pm_due: [], tw_tire_alerts: [], tw_tires_due_out: [],
+  tw_part_requests: [], tw_time_entry_parts: [], tw_timecard_approvals: [],
+};
+
+const READ = {
+  readable: true, problem: null, docType: "invoice", vendorName: "NAPA AUTO PARTS", vendorPhone: null,
+  docNumber: "4471-221", docDate: "2026-12-03", reference: null, subtotal: null, tax: 3.1, total: 88.17,
+  doubts: [],
+  lines: [
+    { partNumber: "LF-3000", description: "Lube filter", qty: 2, unitCost: 18.99, lineTotal: 37.98, isCore: false, doubts: [] },
+    { partNumber: "BAT 31", description: "Battery", qty: 1, unitCost: 25.99, lineTotal: 25.99, isCore: false, doubts: [] },
+    { partNumber: "CORE", description: "Battery core", qty: 1, unitCost: 18, lineTotal: 18, isCore: true, doubts: [] },
+    { partNumber: "FIL FF5052", description: "Fuel filter", qty: 1, unitCost: 22.5, lineTotal: 22.5, isCore: false, doubts: [] },
+  ],
+};
+
+try {
+  const r = await fetch(URL_, { signal: AbortSignal.timeout(3000) });
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+} catch (e) {
+  console.log(`SKIPPED — nothing serving ${URL_} (${e.message}).`);
+  process.exit(3);
+}
+
+const browser = await chromium.launch({ executablePath: CHROME });
+const ctx = await browser.newContext({ ...devices["iPad (gen 7)"] });
+await ctx.addInitScript(new Function(`localStorage.setItem("tirewear:who", ${JSON.stringify(WHO)});`));
+const { writes } = await fakeRest(ctx, { rows, rpc: { tw_apply_slip: () => ({ ok: true, id: "s1", lines: 2 }) } });
+
+const reads = [];
+await ctx.route("**/.netlify/functions/slip-read", async (route) => {
+  reads.push(JSON.parse(route.request().postData() || "{}"));
+  await route.fulfill({ status: 200, headers: { "content-type": "application/json" },
+    body: JSON.stringify({ ok: true, slip: READ }) });
+});
+const uploads = [];
+await ctx.route("**/storage/v1/object/**", async (route) => {
+  uploads.push(route.request().url());
+  await route.fulfill({ status: 200, headers: { "content-type": "application/json" },
+    body: JSON.stringify({ Key: "slips/x.jpg", Id: "1" }) });
+});
+
+const page = await ctx.newPage();
+const crashes = [];
+page.on("pageerror", (e) => crashes.push(String(e)));
+const body = async () => (await page.locator("body").innerText()).replace(/[ \t]+/g, " ");
+const btn = (name) => page.getByRole("button", { name, exact: true });
+
+await page.goto(URL_, { waitUntil: "domcontentloaded" });
+await page.waitForTimeout(1200);
+await page.getByRole("button", { name: "Work orders", exact: true }).first().click();
+await page.waitForTimeout(800);
+/* A finished order: the invoice arrives after the job is closed. */
+await page.locator("select").filter({ hasText: "Everything" }).first().selectOption("done");
+await page.waitForTimeout(1000);
+await btn("WO-26-0199").first().click();
+await page.waitForTimeout(1000);
+
+console.log("── on a finished order ──");
+ok("SCAN A SLIP is on the page", (await btn("SCAN A SLIP").count()) === 1);
+await btn("SCAN A SLIP").click();
+await page.waitForTimeout(400);
+ok("it opens on taking the photo", (await btn("TAKE A PHOTO").count()) === 1);
+ok("the camera input asks for the back camera",
+  (await page.locator('input[type=file][capture="environment"]').count()) === 1);
+
+/* A real image, so the phone-side shrink has something to decode. */
+const png = await page.evaluate(async () => {
+  const c = document.createElement("canvas"); c.width = 2400; c.height = 3200;
+  const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, 2400, 3200);
+  g.fillStyle = "#000"; g.font = "120px sans-serif"; g.fillText("INVOICE", 200, 300);
+  const b = await new Promise((r) => c.toBlob(r, "image/png"));
+  return Array.from(new Uint8Array(await b.arrayBuffer()));
+});
+await page.locator('input[type=file][capture="environment"]')
+  .setInputFiles({ name: "slip.png", mimeType: "image/png", buffer: Buffer.from(png) });
+await page.waitForTimeout(2000);
+
+console.log("\n── reading it ──");
+ok("the photo went to the reader for this order", reads.length === 1 && reads[0].wo === "WO-26-0199");
+ok("shrunk to a JPEG first", reads[0]?.mediaType === "image/jpeg" && reads[0].image.length < 1_000_000,
+  `${reads[0]?.mediaType} ${reads[0]?.image?.length}`);
+let t = await body();
+ok("the review shows every line", ["LF-3000", "BAT 31", "CORE", "FIL FF5052"].every((s) => t.includes(s)));
+ok("the vendor is picked", (await page.locator("select").first().inputValue()) === "v1");
+ok("the matched filter says so", /IN CATALOG/.test(t));
+ok("the guess says to check it", /CHECK THE NUMBER/.test(t) && /closest in the catalog is FF5052/.test(t));
+ok("the core charge is marked", /CORE CHARGE/.test(t));
+ok("a price that moved is offered as a catalog update", /Slip says \$18\.99, catalog says \$16\.50/.test(t));
+ok("ADD counts the two ticked lines", (await btn("ADD 2 TO WO-26-0199").count()) === 1);
+
+console.log("\n── nothing goes in without a person ──");
+ok("no write yet", !writes.some((w) => w.rpc === "tw_apply_slip"));
+await page.getByText("It is FF5052").click();
+await page.waitForTimeout(200);
+ok("accepting the guess ticks it", (await btn("ADD 3 TO WO-26-0199").count()) === 1);
+await page.getByText(/update the catalog cost/).click();
+
+console.log("\n── no sideways scroll on an iPad ──");
+const wide = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+ok("the dialog fits", wide <= 1, `${wide}px too wide`);
+
+await btn("ADD 3 TO WO-26-0199").click();
+await page.waitForTimeout(1500);
+
+console.log("\n── booking it ──");
+const call = writes.find((w) => w.rpc === "tw_apply_slip");
+const p = call?.body?.p;
+ok("the photo was stored first", uploads.length === 1 && /\/slips\/WO-26-0199\//.test(uploads[0]), uploads[0]);
+ok("one call books the slip", !!p);
+ok("three lines, not the core", p?.lines?.length === 3, JSON.stringify(p?.lines));
+ok("matched, new and accepted-guess parts as expected",
+  p?.lines?.[0]?.part_id === "p1" && p?.lines?.[1]?.part_id === null && p?.lines?.[2]?.part_id === "p2");
+ok("the new part goes in the shop of the rest", p?.lines?.[1]?.shop === "Main", p?.lines?.[1]?.shop);
+ok("the catalog cost only updated where ticked",
+  p?.lines?.[0]?.update_cost === true && p?.lines?.[2]?.update_cost === false);
+ok("came in on the slip by default", p?.lines?.every((l) => l.source === "slip"));
+ok("on this order and truck", p?.work_order === "WO-26-0199" && p?.vehicle_id === "v1807");
+ok("with the vendor and invoice number", p?.vendor_id === "v1" && p?.doc_number === "4471-221");
+ok("and the photo's path", /^WO-26-0199\//.test(p?.photo_path || ""), p?.photo_path);
+ok("the dialog closed", (await btn("TAKE A PHOTO").count()) === 0 && !/Check the slip/.test(await body()));
+ok("no crashes", crashes.length === 0, crashes.join(" | "));
+
+await browser.close();
+console.log(bad ? `\n${bad} failed` : "\nall good");
+process.exit(bad ? 1 : 0);

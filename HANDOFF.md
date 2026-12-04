@@ -403,6 +403,75 @@ hours, parts, services, tread readings and orders. An audit log that has to be w
 to by hand drifts the first time a code path forgets it, and then it is worse than
 nothing, because people trust it. This one cannot drift: it *is* the rows.
 
+### Scanning a slip onto a work order
+
+A mechanic on an iPad or iPhone taps **SCAN A SLIP** on a work order (its own page or its
+row on the board), photographs the invoice or packing slip, and gets every line back to
+check before anything is booked. It is on finished orders too, because the invoice
+usually turns up after the job is closed. Cancelled orders take nothing.
+
+**How it works.** The phone shrinks the photo to 1600px on its long side (a few hundred
+KB) and posts it to `netlify/functions/slip-read.mjs`, which has Claude read it into a
+fixed shape: vendor, slip or invoice number, date, any reference written on it, and per
+line the part number, description, quantity, price each and extended price. It writes
+nothing. The review screen then matches each line to the catalog and the vendor to
+`tw_vendors` (`src/slipMatch.js`), and **ADD** calls `tw_apply_slip`, which books the
+whole slip in one statement: new parts, receipts, issues and the `tw_slips` record go in
+together or not at all. The photo goes to a private Storage bucket, `slips`, first, and
+the order's page lists its slips with a link to the photo (a ten-minute signed link).
+
+**Nothing is issued from the photo itself.** A crumpled or handwritten slip can be
+misread, so the screen says in words what to check:
+
+- A line's quantity × price not equalling its printed extended price, or the lines not
+  adding up to the subtotal — the cheapest misread detector there is.
+- Anything the reader marked hard to read. A value it could not read is left blank,
+  never guessed.
+- A part number that only *nearly* matches (the slip's number ending in ours — vendors
+  put a line code in front). Shown as CHECK THE NUMBER and left unticked.
+- Core charges, marked and left unticked.
+- A slip price different from the catalog's, with a box to update the catalog cost.
+  Unticked by default. Note that an order's parts total is worked out from the
+  *current* catalog cost, so updating it moves every order that used that part.
+
+Part numbers match with spaces, dashes and dots ignored and case folded, so LF-3000 on
+the slip is LF3000 in the catalog.
+
+**Where the parts came from** is asked once per slip, because it decides the shelf count:
+
+- *Came in on this slip and went straight on the truck* (the default — a parts run for
+  this job). Booked as a `receive` then an `issue`, so the shelf count does not move and
+  the log shows the part arrived. The receive carries **no work order**: the order's
+  parts are netted by part, and a receive tagged with the order would cancel the issue.
+- *Came off our shelf.* An issue only, exactly as PARTS does.
+
+A line with no catalog part becomes one, in the shop picked on the screen (defaulting to
+wherever the slip's other parts live), at the slip's price, with on_hand 0. That keeps
+rule 10 — nobody is blocked because a part is not in the system — while still costing
+the order.
+
+**Setting it up.** Three things, all one-time:
+
+1. Run the new section at the bottom of `schema-shop.sql` (the `tw_slips` table, the
+   `slips` bucket and its policies, `tw_apply_slip`) in the live project. Until it is,
+   reading works but ADD fails, and the order page simply shows no slips.
+2. Set **`ANTHROPIC_API_KEY`** in Netlify's environment variables (scope: Functions) —
+   a key from an Allen account on the Claude Console. Without it the button answers that
+   reading slips is not switched on yet. If instead the site uses Netlify's AI Gateway,
+   Netlify injects the key itself and nothing needs setting.
+3. Redeploy so the function picks the key up.
+
+**Cost and limits.** It reads with Claude Opus 5.5 (`claude-opus-5-5`; override with
+`SLIP_MODEL`), roughly 5–8 cents a slip. A reading takes about 10–30 seconds; Netlify
+allows a synchronous function 60. On the API directly it asks for server-side fallbacks,
+so a slip the model declines is retried on another model rather than failing.
+
+**Who can call it.** The page's Supabase key is public and the site has no password, so
+the function only reads for a work order that exists and is not cancelled, and Netlify
+limits one address to 12 reads a minute. The photo bucket is private but, like every
+`tw_` table, readable with the public key — the same exposure the rest of the shop data
+already has.
+
 ### Purchasing
 
 Vendors, ordering, receiving, requests and what went out. Two rules from the stock
@@ -1256,6 +1325,13 @@ none, because somebody follows it.
 | `scripts/test-purchasing.mjs` | Vendors, ordering, receiving, requests |
 | `scripts/test-work.mjs` | Work orders and the history view |
 | `src/WorkSection.jsx` | Work orders and work history |
+| `src/SlipScan.jsx` | Scanning a slip onto a work order, and the slips on an order's page |
+| `src/slipMatch.js` | A read slip against the catalog and vendors. Pure |
+| `src/slipData.js` | Shrinking the photo, reading it, storing it, booking it |
+| `netlify/functions/slip-read.mjs` | Has Claude read a slip photo. Writes nothing |
+| `netlify/functions/lib/slip.mjs` | The prompt, the schema and the arithmetic checks |
+| `scripts/test-slip.mjs` | Reading and matching a slip. No key needed |
+| `scripts/test-slipboard.mjs` | Scanning a slip in a real browser at iPad size. Needs the app served |
 | `src/PurchasingScreens.jsx` | Order, Vendors, Requests, Issued |
 | `src/purchasingData.js` | Vendors, orders and requests I/O |
 | `src/NowSection.jsx` | Who is on the clock, and the shop at a glance |
