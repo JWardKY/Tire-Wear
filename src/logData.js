@@ -18,6 +18,10 @@ const KINDS = new Set([
   "defect_reopened", "defect_closed", "pm_completed",
   "tire_reading", "tire_mounted", "tire_pulled",
   "work_order_assigned", "work_order_completed", "part_issued",
+  /* Changing a work order after it was raised — its title, truck or
+     priority, holding it, cancelling it, opening it again. The order
+     row only ever says how it is now; this is how it got there. */
+  "work_order_edited", "work_order_held", "work_order_reopened", "work_order_cancelled",
   /* Approving a card is the gate payroll runs behind, and taking an
      approval back is unwinding a sign-off on somebody's pay. Both
      belong in the one table nobody can edit. */
@@ -74,6 +78,10 @@ export const EVENT_LABEL = {
   shift_removed: "Punch removed",
   work_order_assigned: "Work assigned",
   work_order_completed: "Work order completed",
+  work_order_edited: "Work order changed",
+  work_order_held: "Work order held",
+  work_order_reopened: "Work order reopened",
+  work_order_cancelled: "Work order cancelled",
   part_issued: "Parts issued",
 };
 

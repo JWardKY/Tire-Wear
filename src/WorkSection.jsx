@@ -1,11 +1,13 @@
 import React, { useState, useEffect, useMemo, useCallback } from "react";
 import { C, FD, FM } from "./theme.js";
-import { fmtDate, nf, toCSV, Btn, Field, Modal, SectionLabel, inp, th, td, tdNum } from "./ui.jsx";
+import { fmtDate, nf, toCSV, Btn, Field, Modal, SectionLabel, inp, th, td, tdNum, linkBtn } from "./ui.jsx";
 import * as buy from "./purchasingData.js";
 import * as setup from "./setupData.js";
 import * as parts from "./partsData.js";
 import { sayOffline } from "./dbError.js";
 import { packet } from "./workOrderPage.js";
+import { actionsFor, isClosed, formOf, whyNotSaveable, changesOf, sayChanges, PRIORITIES,
+  whyNotCancelled, netParts, correctionOf, whyNotFixed } from "./workOrderEdit.js";
 
 /* ── Work ─────────────────────────────────────────────────────────
    Two views over the same shop.
@@ -66,6 +68,13 @@ function Orders({ who, run, setErr, focusWo, onClearFocus }) {
   const [closing, setClosing] = useState(null);
   const [creating, setCreating] = useState(false);
   const [issuing, setIssuing] = useState(null);
+  /* The order-page dialogs: edit, hold, cancel, reopen. */
+  const [editing, setEditing] = useState(null);
+  const [holding, setHolding] = useState(null);
+  const [cancelling, setCancelling] = useState(null);
+  const [reopening, setReopening] = useState(null);
+  /* A part on an order being put right: { w, part }. */
+  const [fixing, setFixing] = useState(null);
   /* The order somebody is reading, as a page of its own. The board
      used to open a strip under the row with the parts and hours on it,
      which answered "what has it cost" and nothing else — not what is
@@ -90,6 +99,16 @@ function Orders({ who, run, setErr, focusWo, onClearFocus }) {
   }, [filter]);
 
   useEffect(() => { load(); }, [load]);
+
+  /* An order whose state an action just changed may no longer match the
+     filter — close one while looking at "Open and in progress", reopen
+     one while looking at "Done". The page would vanish out from under
+     the person who pressed the button, so the filter widens instead. */
+  const keepVisible = (state) => {
+    const inFilter = filter === "all"
+      || (filter === "live" ? ["open", "in progress"].includes(state) : filter === state);
+    if (!inFilter) setFilter("all");
+  };
 
   /* Every open defect gets a number the first time this is opened.
      Idempotent, so running it again costs nothing and changes nothing. */
@@ -139,7 +158,58 @@ function Orders({ who, run, setErr, focusWo, onClearFocus }) {
         <CloseDialog w={closing} onClose={() => setClosing(null)}
           onDone={(note) => run(async () => {
             await buy.closeWorkOrder(closing.id, note, who);
-            setClosing(null); await load();
+            setClosing(null); keepVisible("done"); await load();
+          })} />
+      )}
+
+      {fixing && (
+        <FixPartDialog w={fixing.w} part={fixing.part} onClose={() => setFixing(null)}
+          onSave={({ to, reason }) => run(async () => {
+            const c = correctionOf(fixing.part.qty, to);
+            const extra = { vehId: fixing.w.vehId || null, workOrder: fixing.w.wo,
+              note: `Corrected on ${fixing.w.wo}: ${reason}` };
+            if (c?.kind === "issue") await parts.move(fixing.part.partId, "issue", c.qty, extra, who);
+            if (c?.kind === "return") await parts.returnFromOrder(fixing.part.partId, c.qty, extra, who);
+            setFixing(null); setLinesNonce((n) => n + 1);
+          })} />
+      )}
+
+      {editing && (
+        <EditOrderDialog w={editing} vehicles={vehicles} onClose={() => setEditing(null)}
+          onSave={(after) => run(async () => {
+            await buy.editWorkOrder(editing, after, who);
+            setEditing(null); await load();
+          })} />
+      )}
+
+      {holding && (
+        <HoldDialog w={holding} onClose={() => setHolding(null)}
+          onSave={(reason) => run(async () => {
+            await buy.setWorkOrderHold(holding, reason, who);
+            setHolding(null); await load();
+          })} />
+      )}
+
+      {cancelling && (
+        <ReasonDialog title={`Cancel ${cancelling.wo}`} w={cancelling}
+          label="Why it is not needed" required go="CANCEL THE ORDER"
+          note="For a job that is not going to be done. It stays on record as cancelled — not as finished — and can be reopened."
+          onClose={() => setCancelling(null)}
+          onSave={(reason) => run(async () => {
+            await buy.cancelWorkOrder(cancelling, reason, who);
+            setCancelling(null); keepVisible("cancelled"); await load();
+          })} />
+      )}
+
+      {reopening && (
+        <ReasonDialog title={`Reopen ${reopening.wo}`} w={reopening}
+          label="Why — optional" go="REOPEN IT"
+          note={`It goes back to ${(reopening.crew || []).length ? "in progress, with the same crew on it" : "open"}. The old close-out is kept in the work log.`}
+          onClose={() => setReopening(null)}
+          onSave={(reason) => run(async () => {
+            await buy.reopenWorkOrder(reopening, reason, who);
+            setReopening(null); keepVisible((reopening.crew || []).length ? "in progress" : "open");
+            await load();
           })} />
       )}
     </>
@@ -150,9 +220,16 @@ function Orders({ who, run, setErr, focusWo, onClearFocus }) {
     return (
       <>
         <OrderPage key={`${reading.id}:${linesNonce}`} w={reading} who={who}
+          roster={roster} run={run} reload={load}
           onBack={() => setOpen(null)}
           onIssue={() => setIssuing(reading)}
-          onClose={() => setClosing(reading)} />
+          onClose={() => setClosing(reading)}
+          onEdit={() => setEditing(reading)}
+          onHold={() => setHolding(reading)}
+          onUnhold={() => run(async () => { await buy.setWorkOrderHold(reading, null, who); await load(); })}
+          onCancel={() => setCancelling(reading)}
+          onReopen={() => setReopening(reading)}
+          onFixPart={(part) => setFixing({ w: reading, part })} />
         {dialogs}
       </>
     );
@@ -170,6 +247,7 @@ function Orders({ who, run, setErr, focusWo, onClearFocus }) {
             <option value="open">Open only</option>
             <option value="in progress">In progress</option>
             <option value="done">Done</option>
+            <option value="cancelled">Cancelled</option>
             <option value="all">Everything</option>
           </select>
           <Btn tone="ghost" onClick={sync}>NUMBER THE OPEN DEFECTS</Btn>
@@ -230,9 +308,13 @@ function Orders({ who, run, setErr, focusWo, onClearFocus }) {
                   )}
                 </td>
                 <td style={{ ...td, textAlign: "right", whiteSpace: "nowrap" }}>
-                  {w.state !== "done" && (
+                  {/* Parts stay open on a finished order: the invoice
+                      usually arrives after the job is closed. */}
+                  {actionsFor(w).parts && (
+                    <Btn tone="ghost" onClick={() => setIssuing(w)}>PARTS</Btn>
+                  )}
+                  {!isClosed(w) && (
                     <>
-                      <Btn tone="ghost" onClick={() => setIssuing(w)}>PARTS</Btn>
                       {" "}
                       <Btn tone="ghost" onClick={() => setClosing(w)}>DONE</Btn>
                     </>
@@ -301,7 +383,7 @@ function Orders({ who, run, setErr, focusWo, onClearFocus }) {
    change. */
 function Crew({ wo, roster, who, run, reload }) {
   const on = wo.crew || [];
-  const done = wo.state === "done";
+  const done = isClosed(wo);
   const left = roster.filter((m) => !on.some((c) => c.mechanicId === m.id));
 
   return (
@@ -565,7 +647,9 @@ function IssuePartsDialog({ w, who, onClose, onDone }) {
 
    The arithmetic and the wording are in workOrderPage.js, so what this
    says about a job can be checked without a browser. */
-function OrderPage({ w, who, onBack, onIssue, onClose }) {
+function OrderPage({ w, who, roster = [], run, reload, onBack, onIssue, onClose, onEdit,
+                    onHold, onUnhold, onCancel, onReopen, onFixPart }) {
+  const can = actionsFor(w);
   const [lines, setLines] = useState(null);
   const [err, setErr] = useState("");
 
@@ -578,6 +662,8 @@ function OrderPage({ w, who, onBack, onIssue, onClose }) {
   }, [w.wo]);
 
   const d = packet(w, lines || {}, Date.now());
+  /* Netted by part, so one taken back off is not shown as a second line. */
+  const net = netParts(d.parts);
   const TONE = { done: C.good, hold: C.watch, working: C.green700,
                  stale: C.pull, open: C.muted };
 
@@ -603,8 +689,13 @@ function OrderPage({ w, who, onBack, onIssue, onClose }) {
         style={{ gap: 8, marginBottom: 12 }}>
         <Btn tone="ghost" onClick={onBack}>&larr; ALL WORK ORDERS</Btn>
         <div className="flex flex-wrap" style={{ gap: 6 }}>
-          {w.state !== "done" && <Btn tone="ghost" onClick={onIssue}>PARTS</Btn>}
-          {w.state !== "done" && <Btn tone="ghost" onClick={onClose}>DONE</Btn>}
+          {can.edit && <Btn tone="ghost" onClick={onEdit}>EDIT</Btn>}
+          {can.parts && <Btn tone="ghost" onClick={onIssue}>PARTS</Btn>}
+          {can.hold && <Btn tone="ghost" onClick={onHold}>HOLD</Btn>}
+          {can.unhold && <Btn tone="ghost" onClick={onUnhold}>TAKE OFF HOLD</Btn>}
+          {can.cancel && <Btn tone="ghost" onClick={onCancel}>CANCEL ORDER</Btn>}
+          {can.reopen && <Btn tone="ghost" onClick={onReopen}>REOPEN</Btn>}
+          {can.done && <Btn tone="ghost" onClick={onClose}>DONE</Btn>}
           <Btn onClick={() => window.print()}>PRINT</Btn>
         </div>
       </div>
@@ -639,8 +730,26 @@ function OrderPage({ w, who, onBack, onIssue, onClose }) {
           <Row label="Raised">
             {w.at ? fmtDate(w.at) : "—"}{w.createdBy ? ` · ${w.createdBy}` : ""}
           </Row>
-          <Row label="On it">{d.crew.length ? d.crew.join(", ") : "Nobody yet"}</Row>
+          <Row label="On it">
+            {/* Who is on it can be changed here as well as on the list —
+                on screen only; the printed sheet just names them. */}
+            {can.crew && run ? (
+              <>
+                <span className="print-only" style={{ display: "none" }}>
+                  {d.crew.length ? d.crew.join(", ") : "Nobody yet"}
+                </span>
+                <span className="no-print">
+                  <Crew wo={w} roster={roster} who={who} run={run} reload={reload} />
+                </span>
+              </>
+            ) : (d.crew.length ? d.crew.join(", ") : "Nobody yet")}
+          </Row>
           {w.startedAt && <Row label="Started">{fmtDate(w.startedAt)}</Row>}
+          {w.state === "cancelled" && w.completedAt && (
+            <Row label="Cancelled">
+              {fmtDate(w.completedAt)}{w.completedBy ? ` · ${w.completedBy}` : ""}
+            </Row>
+          )}
           {w.state === "done" && w.completedAt && (
             <Row label="Finished">
               {fmtDate(w.completedAt)}{w.completedBy ? ` · ${w.completedBy}` : ""}
@@ -724,12 +833,12 @@ function OrderPage({ w, who, onBack, onIssue, onClose }) {
           </Block>
         )}
 
-        {lines && d.parts.length > 0 && (
+        {lines && net.length > 0 && (
           <Block title="Parts issued">
             <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
               <tbody>
-                {d.parts.map((p, i) => (
-                  <tr key={p.id} style={{ borderTop: i ? `1px solid ${C.lineSoft}` : "none" }}>
+                {net.map((p, i) => (
+                  <tr key={p.key} style={{ borderTop: i ? `1px solid ${C.lineSoft}` : "none" }}>
                     <td style={{ ...td, fontFamily: FM, whiteSpace: "nowrap" }}>
                       {nf(p.qty)} × {p.num}
                     </td>
@@ -741,6 +850,15 @@ function OrderPage({ w, who, onBack, onIssue, onClose }) {
                     </td>
                     <td style={{ ...td, ...tdNum, whiteSpace: "nowrap" }}>
                       {p.cost == null ? "—" : `$${nf(p.cost, 2)}`}
+                    </td>
+                    <td className="no-print" style={{ ...td, textAlign: "right", width: 1 }}>
+                      {/* Putting it right against the invoice. A typed part
+                          with no catalogue entry has no shelf to go back to. */}
+                      {can.fixParts && p.partId && onFixPart && (
+                        <button onClick={() => onFixPart(p)} className="text-link"
+                          title={`Change or take off ${p.num}`}
+                          style={{ ...linkBtn, fontSize: 12.5 }}>Fix</button>
+                      )}
                     </td>
                   </tr>
                 ))}
@@ -762,8 +880,8 @@ function OrderPage({ w, who, onBack, onIssue, onClose }) {
           </Block>
         )}
 
-        {w.state === "done" && w.completionNote && (
-          <Block title="Closed out">
+        {isClosed(w) && w.completionNote && (
+          <Block title={w.state === "cancelled" ? "Cancelled" : "Closed out"}>
             <div style={{ fontSize: 13.5, color: C.ink, lineHeight: 1.6,
               whiteSpace: "pre-wrap" }}>{w.completionNote}</div>
           </Block>
@@ -792,6 +910,171 @@ function OrderPage({ w, who, onBack, onIssue, onClose }) {
         </div>
       </div>
     </div>
+  );
+}
+
+/* ── Editing an order ───────────────────────────────────────────────
+   The title, what needs doing, priority and the unit — on any order,
+   open or closed, because a closed order with the wrong truck on it is
+   wrong in that truck's history for good. A closed one also lets the
+   close-out note be put right. What changed is said before it saves and
+   written to the work log after. */
+function EditOrderDialog({ w, vehicles, onClose, onSave }) {
+  const [f, setF] = useState(() => formOf(w));
+  const set = (k) => (e) => setF((p) => ({ ...p, [k]: e.target.value }));
+  const closed = isClosed(w);
+  const changes = changesOf(w, f, { closed });
+  const why = whyNotSaveable(f);
+
+  return (
+    <Modal title={`Edit ${w.wo}`} sub={`${w.unit || "shop job"} · ${w.state}`}
+      onClose={onClose} width={600}>
+      <div className="grid gap-3" style={{ gridTemplateColumns: "1fr 1fr" }}>
+        <div style={{ gridColumn: "1 / -1" }}>
+          <Field label="What the job is">
+            <input style={inp} value={f.title} autoFocus onChange={set("title")} />
+          </Field>
+        </div>
+        <div style={{ gridColumn: "1 / -1" }}>
+          <Field label="What needs doing">
+            <textarea style={{ ...inp, resize: "vertical", lineHeight: 1.5 }} rows={4}
+              value={f.detail} onChange={set("detail")} placeholder="optional" />
+          </Field>
+        </div>
+        <Field label="Unit">
+          <select style={inp} value={f.vehId}
+            onChange={(e) => {
+              const v = vehicles.find((x) => x.id === e.target.value);
+              setF((p) => ({ ...p, vehId: v ? v.id : "", unit: v ? v.num : "" }));
+            }}>
+            <option value="">No unit — shop job</option>
+            {/* The unit already on it, even if it has since gone off the
+                active roster, so opening the dialog does not change it. */}
+            {w.vehId && !vehicles.some((v) => v.id === w.vehId) && (
+              <option value={w.vehId}>{w.unit}</option>
+            )}
+            {vehicles.map((v) => <option key={v.id} value={v.id}>{v.num}</option>)}
+          </select>
+        </Field>
+        <Field label="Priority">
+          <select style={inp} value={f.priority} onChange={set("priority")}>
+            {PRIORITIES.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+          </select>
+        </Field>
+        {closed && (
+          <div style={{ gridColumn: "1 / -1" }}>
+            <Field label={w.state === "cancelled" ? "Why it was cancelled" : "What was done"}>
+              <textarea style={{ ...inp, resize: "vertical", lineHeight: 1.5 }} rows={3}
+                value={f.completionNote} onChange={set("completionNote")} />
+            </Field>
+          </div>
+        )}
+      </div>
+
+      <p style={{ fontSize: 12.5, marginTop: 12, lineHeight: 1.5,
+        color: why ? C.pull : changes.length ? C.ink : C.muted, fontWeight: why ? 600 : 400 }}>
+        {why || (changes.length ? `Changing: ${sayChanges(changes)}.` : "Nothing changed yet.")}
+      </p>
+
+      <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", marginTop: 8 }}>
+        <Btn tone="ghost" onClick={onClose}>CANCEL</Btn>
+        <Btn disabled={!!why || !changes.length} onClick={() => onSave(f)}>SAVE CHANGES</Btn>
+      </div>
+    </Modal>
+  );
+}
+
+/* Holding a job from the office side — the same reasons the mechanics
+   pick from when they leave one unfinished. */
+function HoldDialog({ w, onClose, onSave }) {
+  const [reason, setReason] = useState("");
+  return (
+    <Modal title={`Hold ${w.wo}`} sub={`${w.unit || "shop job"} · ${w.title}`} onClose={onClose}>
+      <div className="flex flex-wrap" style={{ gap: 6, marginBottom: 10 }}>
+        {buy.HOLD_REASONS.map((r) => (
+          <button key={r} onClick={() => setReason(r)}
+            style={{ fontFamily: FD, fontSize: 12.5, fontWeight: 600, padding: "6px 11px",
+              borderRadius: 999, cursor: "pointer",
+              border: `1px solid ${reason === r ? C.green700 : C.line}`,
+              background: reason === r ? C.green700 : "#fff",
+              color: reason === r ? "#fff" : C.ink }}>{r}</button>
+        ))}
+      </div>
+      <Field label="Why it is on hold">
+        <input style={inp} value={reason} onChange={(e) => setReason(e.target.value)}
+          placeholder="pick one above or type it" />
+      </Field>
+      <p style={{ fontSize: 12, color: C.muted }}>
+        It stays open with the reason on it, so it does not read as a job nobody has touched.
+      </p>
+      <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
+        <Btn tone="ghost" onClick={onClose}>CANCEL</Btn>
+        <Btn disabled={!reason.trim()} onClick={() => onSave(reason.trim())}>PUT ON HOLD</Btn>
+      </div>
+    </Modal>
+  );
+}
+
+/* Cancel and reopen: one box for why, and a sentence saying what
+   happens. A cancel has to give a reason; a reopen may. */
+function ReasonDialog({ title, w, label, required, note, go, onClose, onSave }) {
+  const [reason, setReason] = useState("");
+  const why = required ? whyNotCancelled(reason) : "";
+  return (
+    <Modal title={title} sub={`${w.unit || "shop job"} · ${w.title}`} onClose={onClose}>
+      <Field label={label}>
+        <input style={inp} value={reason} autoFocus onChange={(e) => setReason(e.target.value)} />
+      </Field>
+      <p style={{ fontSize: 12, color: C.muted, lineHeight: 1.5 }}>{note}</p>
+      <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
+        <Btn tone="ghost" onClick={onClose}>BACK</Btn>
+        <Btn disabled={!!why} onClick={() => onSave(reason.trim())}>{go}</Btn>
+      </div>
+    </Modal>
+  );
+}
+
+/* ── Putting a part right ───────────────────────────────────────────
+   Against the invoice, usually after the job is closed: the wrong part
+   number was entered, or two went on the order and one was used. Down
+   puts the difference back on the shelf, up issues more, and the reason
+   is written on the movement so the ledger says why the order changed. */
+function FixPartDialog({ w, part, onClose, onSave }) {
+  const [to, setTo] = useState(String(part.qty));
+  const [reason, setReason] = useState("");
+  const c = correctionOf(part.qty, to);
+  const why = whyNotFixed(part.qty, to, reason);
+  return (
+    <Modal title={`${part.num} on ${w.wo}`} sub={`${part.name || "part"} · ${nf(part.qty)} on the order now`}
+      onClose={onClose}>
+      <div className="flex flex-wrap" style={{ gap: 10, alignItems: "end" }}>
+        <Field label="How many should be on the order">
+          <input type="number" min="0" step="1" style={{ ...inp, width: 140, fontFamily: FM }}
+            value={to} onChange={(e) => setTo(e.target.value)} />
+        </Field>
+        <Btn tone="ghost" onClick={() => setTo("0")}>TAKE IT OFF</Btn>
+      </div>
+      <div style={{ marginTop: 10 }}>
+        <Field label="Why">
+          <input style={inp} value={reason} onChange={(e) => setReason(e.target.value)}
+            placeholder="e.g. invoice shows DBF6776, not DBL7900" />
+        </Field>
+      </div>
+      <p style={{ fontSize: 12.5, color: C.muted, lineHeight: 1.5 }}>
+        {!c ? "Nothing changes yet."
+          : c.kind === "return"
+            ? `${nf(c.qty)} go${c.qty === 1 ? "es" : ""} back on the shelf and come${c.qty === 1 ? "s" : ""} off ${w.wo}.`
+            : `${nf(c.qty)} more ${c.qty === 1 ? "is" : "are"} issued off the shelf to ${w.wo}.`}
+        {" "}To put a different part on, add it with PARTS.
+      </p>
+      <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
+        <Btn tone="ghost" onClick={onClose}>BACK</Btn>
+        <Btn disabled={!!why} onClick={() => onSave({ to, reason: reason.trim() })}>SAVE</Btn>
+      </div>
+      {why && (to !== String(part.qty) || reason) && (
+        <p style={{ fontSize: 12, color: C.watch, fontWeight: 600, marginTop: 6 }}>{why}</p>
+      )}
+    </Modal>
   );
 }
 

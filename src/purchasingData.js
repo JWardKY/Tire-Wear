@@ -314,7 +314,8 @@ export async function workOrderLines(woNumber) {
     const used = -Number(t.qty_delta);
     const cost = p.unit_cost == null ? null : used * Number(p.unit_cost);
     return {
-      id: t.id, num: p.part_number || "—", name: p.name || "", uom: p.uom || "each",
+      id: t.id, partId: t.part_id || null,
+      num: p.part_number || "—", name: p.name || "", uom: p.uom || "each",
       qty: used, cost, who: t.who || "", note: t.note || "", at: t.created_at,
     };
   });
@@ -438,6 +439,59 @@ export async function holdWorkOrder(id, reason) {
     hold_since: reason ? now : null,
     updated_at: now,
   }).eq("id", id));
+}
+
+/* ── Changing an order after it was raised ─────────────────────────
+   Edit, hold, cancel, reopen. Each writes the order and then a line in
+   the work log saying who did what, because the order row only ever
+   says how it is now. The rules about what is allowed are in
+   workOrderEdit.js. */
+const woLog = async (type, w, who, summary, detail = {}) => {
+  const { log } = await import("./logData.js");
+  await log({ type, actor: who, vehId: w.vehId || null, unit: w.unit || null,
+    summary: `${w.wo} — ${summary}`, detail: { work_order: w.wo, ...detail } });
+};
+
+export async function editWorkOrder(w, after, who) {
+  const { changesOf, sayChanges, patchOf, isClosed } = await import("./workOrderEdit.js");
+  const changes = changesOf(w, after, { closed: isClosed(w) });
+  if (!changes.length) return [];
+  check(await supabase.from("tw_work_orders")
+    .update({ ...patchOf(changes, after), updated_at: new Date().toISOString() })
+    .eq("id", w.id));
+  await woLog("work_order_edited", { ...w, vehId: after.vehId ?? w.vehId, unit: after.unit ?? w.unit },
+    who, sayChanges(changes), { changes });
+  return changes;
+}
+
+export async function setWorkOrderHold(w, reason, who) {
+  await holdWorkOrder(w.id, reason);
+  await woLog("work_order_held", w, who,
+    reason ? `on hold: ${reason}` : "taken off hold", { reason: reason || null });
+}
+
+export async function cancelWorkOrder(w, reason, who) {
+  const now = new Date().toISOString();
+  check(await supabase.from("tw_work_orders").update({
+    state: "cancelled", completed_at: now, completed_by: who,
+    completion_note: `Cancelled: ${String(reason).trim()}`,
+    hold_reason: null, hold_since: null, updated_at: now,
+  }).eq("id", w.id));
+  await woLog("work_order_cancelled", w, who, `cancelled: ${String(reason).trim()}`,
+    { reason: String(reason).trim() });
+}
+
+/* Back to open, or in progress if anybody is still on it. The old
+   completion is cleared off the order and kept in the log line. */
+export async function reopenWorkOrder(w, reason, who) {
+  const { reopenState } = await import("./workOrderEdit.js");
+  check(await supabase.from("tw_work_orders").update({
+    state: reopenState(w), completed_at: null, completed_by: null, completion_note: null,
+    updated_at: new Date().toISOString(),
+  }).eq("id", w.id));
+  await woLog("work_order_reopened", w, who,
+    `reopened${reason ? `: ${String(reason).trim()}` : ""}`,
+    { was: w.state, completed_by: w.completedBy || null, completion_note: w.completionNote || null });
 }
 
 /* What a mechanic can say about a job they are leaving unfinished.
