@@ -765,7 +765,13 @@ export async function putDefectStatuses(key, reportId, defectStatuses, { time } 
    existed only carry log_id, so it is looked up: the day's reports for
    that one vehicle, matched on log_id. One extra GET per report, and the
    answer is cached on the row afterwards. */
-export async function findReport(key, { motiveVehicleId, date, logId }) {
+const shiftDay = (d, n) => new Date(Date.parse(`${d}T12:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
+
+/* `wide: false` stops after the one truck's reports. The unfiltered day
+   is up to twenty pages of the whole company's inspections — fine for a
+   repair now and then, but it once ate every six-second photo run for
+   three runs on one defect it never found. */
+export async function findReport(key, { motiveVehicleId, date, logId }, { wide = true } = {}) {
   if (!date || !logId) return null;
 
   const match = (d) => {
@@ -782,14 +788,18 @@ export async function findReport(key, { motiveVehicleId, date, logId }) {
      through to the unfiltered day rather than reporting "no such
      report". Slower, and right either way. */
   if (motiveVehicleId) {
+    /* A day either side: the date we hold and the date Motive files the
+       report under can differ by one across midnight. Matched on log_id,
+       so the wider window cannot pick the wrong report. */
     const d = await motive("/v2/inspection_reports", key, {
       vehicle_ids: [motiveVehicleId],
-      start_date: date, end_date: date, status: "all",
+      start_date: shiftDay(date, -1), end_date: shiftDay(date, 1), status: "all",
       per_page: 100, page_no: 1,
     });
     const hit = match(d);
     if (hit) return hit;
   }
+  if (!wide) return null;
 
   for (let page = 1; page <= 20; page++) {
     const d = await motive("/v2/inspection_reports", key, {
