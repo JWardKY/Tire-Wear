@@ -33,11 +33,12 @@ console.log("── which defects, in what order ──");
   ], [
     { defect_id: "new", log_id: 2, part_id: 2, reported_on: "2026-12-03" },
     { defect_id: "new", log_id: 7, part_id: 8, reported_on: "2026-12-04" },
-  ]);
+  ], { haul: new Set(["DT-1"]) });
   is(plan.map((p) => p.defect.id).join(), "new,old", "newest first; only Haul Division, unchecked, Motive's");
   is(plan[0].tries.map((t) => `${t.log_id}:${t.part_id}`).join(), "2:2,7:8",
     "a defect's own DVIR is tried first, then the later write-ups of the same fault");
-  is(photoPlan([def()], [], { limit: 0 }).length, 0, "a run takes no more than its limit");
+  is(photoPlan([def()], [], { limit: 0, haul: new Set(["DT-1"]) }).length, 0, "a run takes no more than its limit");
+  is(photoPlan([def()], []).length, 0, "with no Haul Division list, nothing is looked at");
 }
 
 console.log("\n── reading a DVIR ──");
@@ -76,7 +77,9 @@ function world() {
       { defect_id: "flat", log_id: 900, part_id: 11, reported_on: "2026-11-06", unit_number: "DT-1" },
       { defect_id: "nopic", log_id: 900, part_id: 12, reported_on: "2026-11-06", unit_number: "DT-1" },
     ],
-    tw_vehicles: [{ number: "DT-1", motive_vehicle_id: 6872410 }],
+    tw_vehicles: [{ number: "DT-1", motive_vehicle_id: 6872410, motive_haul: true },
+                  { number: "HT-9", motive_vehicle_id: null, motive_haul: true },
+                  { number: "LT-512", motive_vehicle_id: 9, motive_haul: false }],
   };
   const stored = new Map();
   const updates = [];

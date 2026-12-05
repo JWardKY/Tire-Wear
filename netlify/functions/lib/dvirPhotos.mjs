@@ -14,7 +14,7 @@
    budget, so it can never make the midnight sync late. A defect is
    marked checked once its DVIR has been read, photo or not, so the
    backfill moves on; a Motive error leaves it unchecked to try again. */
-import { findReport, isHaulUnit } from "./motive.mjs";
+import { findReport, isHaulUnit, haulUnits } from "./motive.mjs";
 
 export const BUCKET = "dvir-photos";
 export const MAX_BYTES = 10 * 1024 * 1024;
@@ -26,14 +26,14 @@ const TYPES = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" };
 /* Which defects to look at this run: Motive's, not yet checked, newest
    first — a fault reported this morning matters more than one from
    August — each with the DVIRs to try, its own first. */
-export function photoPlan(defects = [], links = [], { limit = 40 } = {}) {
+export function photoPlan(defects = [], links = [], { limit = 40, haul = null } = {}) {
   const byDefect = new Map();
   for (const l of links) {
     if (!byDefect.has(l.defect_id)) byDefect.set(l.defect_id, []);
     byDefect.get(l.defect_id).push(l);
   }
   return defects
-    .filter((d) => d.source === "motive" && isHaulUnit(d.unit_number)
+    .filter((d) => d.source === "motive" && isHaulUnit(d.unit_number, haul)
                    && !d.photo_checked_at && (d.photo_attempts || 0) < MAX_TRIES
                    && /^motive:\d+:\d+$/.test(d.defect_key || ""))
     .sort((a, b) => String(b.first_reported || "").localeCompare(String(a.first_reported || ""))
@@ -110,13 +110,13 @@ export async function runPhotos({ motiveKey, db }, { budgetMs = 20000, limit = 4
     db.from("tw_defects").select("id,defect_key,unit_number,source,first_reported,driver,photo_checked_at,photo_attempts")
       .eq("source", "motive").is("photo_checked_at", null).limit(2000),
     db.from("tw_defect_dvirs").select("defect_id,log_id,part_id,reported_on,unit_number").limit(5000),
-    db.from("tw_vehicles").select("number,motive_vehicle_id"),
+    db.from("tw_vehicles").select("number,motive_vehicle_id,motive_haul"),
   ]);
   if (e1 || e2 || e3) throw (e1 || e2 || e3);
   const motiveIds = new Map((vehicles || []).filter((v) => v.motive_vehicle_id)
     .map((v) => [v.number, Number(v.motive_vehicle_id)]));
 
-  const plan = photoPlan(defects || [], links || [], { limit });
+  const plan = photoPlan(defects || [], links || [], { limit, haul: haulUnits(vehicles || []) });
   const out = { waiting: (defects || []).length, looked: 0, photos: 0, noPhoto: 0, failed: 0, errors: [] };
 
   for (const { defect, tries } of plan) {

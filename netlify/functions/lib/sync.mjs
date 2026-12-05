@@ -9,7 +9,7 @@
 import { createClient } from "@supabase/supabase-js";
 import {
   fetchVehicleOdometers, fetchInspectionDefects, fetchRawVehicles,
-  fetchRawInspections, fetchInspectionParts,
+  fetchRawInspections, fetchInspectionParts, fetchHaul, haulUnits,
   planOdometer, planDefects, planClosuresFromParts, compareOdometers,
   todayISO, WHICH_ODOMETER,
 } from "./motive.mjs";
@@ -139,11 +139,40 @@ export async function runOdometer({ motiveKey, db }, { write, field }) {
   return { dryRun: false, ...out, written, skippedAsDuplicate: rows.length - written };
 }
 
+/* Which trucks are the Haul Division, from Motive's group, and whether
+   to believe it. A read that fails, a group that is gone, or a list that
+   would drop more than half the trucks marked now is not applied — the
+   saved marks are used instead and the reason is reported. A renamed
+   group should not quietly take the whole fleet off the board. */
+export function planHaul(vehicles, fromMotive) {
+  const saved = haulUnits(vehicles);
+  if (!fromMotive) return { haul: saved, source: "saved", refused: "no Haul Division group in Motive", changes: [] };
+  const want = new Map();
+  for (const v of vehicles) {
+    if (v.motive_vehicle_id == null) continue;
+    want.set(v.id, fromMotive.ids.has(String(v.motive_vehicle_id)));
+  }
+  const kept = [...want.values()].filter(Boolean).length;
+  if (saved.size >= 10 && kept < saved.size / 2) {
+    return { haul: saved, source: "saved", changes: [],
+      refused: `Motive's group would leave ${kept} haul trucks of the ${saved.size} marked now; not applied` };
+  }
+  const changes = vehicles
+    .filter((v) => want.has(v.id) && (v.motive_haul === true) !== want.get(v.id))
+    .map((v) => ({ id: v.id, number: v.number, motive_haul: want.get(v.id) }));
+  const haul = new Set([...fromMotive.numbers,
+    ...vehicles.filter((v) => want.get(v.id)).map((v) => String(v.number).trim().toUpperCase())]);
+  return { haul, source: "motive", refused: null, changes };
+}
+
 export async function runDefects({ motiveKey, db }, { write, since }) {
   const start = since || daysAgo(14);
+  let haulRead = null, haulError = null;
+  try { haulRead = await fetchHaul(motiveKey); }
+  catch (e) { haulError = String(e?.message || e).slice(0, 300); }
   const [fromMotive, vehicles, existing] = await Promise.all([
     fetchInspectionDefects(motiveKey, start),
-    all(db, "tw_vehicles", "id,number,motive_vehicle_id,active", "number"),
+    all(db, "tw_vehicles", "id,number,motive_vehicle_id,active,motive_haul", "number"),
     /* note is in here because the fault key uses it — Motive's commonest
        category is "Other", where the note is the only thing that says
        which fault it actually is. */
@@ -159,7 +188,8 @@ export async function runDefects({ motiveKey, db }, { write, since }) {
      just closing. Nothing about closing may ever be able to do that
      again, so importing does not depend on anything closing needs, and
      the read that closing DOES need is wrapped below. */
-  const plan = planDefects(fromMotive, vehicles, existing);
+  const haulPlan = planHaul(vehicles, haulError ? null : haulRead);
+  const plan = planDefects(fromMotive, vehicles, existing, { haul: haulPlan.haul });
 
   /* What the DVIRs themselves say. Kept for the record; closing does not
      run on it, because a report can read "resolved" while the defect on
@@ -196,6 +226,10 @@ export async function runDefects({ motiveKey, db }, { write, since }) {
        is the normal case for anything that stays broken for a week. */
     wouldLinkDvirs: plan.links.length,
     alreadyHave: plan.already.length,
+    haulTrucks: haulPlan.haul.size,
+    haulFrom: haulPlan.source,
+    haulRefused: haulError || haulPlan.refused,
+    haulChanges: haulPlan.changes.map((c) => `${c.number} ${c.motive_haul ? "in" : "out"}`),
     /* DVIRs from trucks outside the Haul Division, left in Motive. */
     otherDivisions: plan.otherDivision.length,
     sample: plan.create.slice(0, 5).map((r) => ({
@@ -226,6 +260,16 @@ export async function runDefects({ motiveKey, db }, { write, since }) {
     })),
   };
   if (!write) return { dryRun: true, ...out };
+
+  /* The Haul marks first, so photos and the write-back see today's
+     group. A failure here is reported, not thrown: yesterday's marks
+     still stand. */
+  let haulMarked = 0;
+  for (const c of haulPlan.changes) {
+    const { error } = await db.from("tw_vehicles").update({ motive_haul: c.motive_haul }).eq("id", c.id);
+    if (error) { console.warn("haul mark failed:", error.message); break; }
+    haulMarked += 1;
+  }
 
   let created = 0;
   for (let i = 0; i < plan.create.length; i += 200) {
@@ -289,7 +333,7 @@ export async function runDefects({ motiveKey, db }, { write, since }) {
     if (logErr) console.warn("work log write failed:", logErr.message);
   }
 
-  return { dryRun: false, ...out, created, bumped: plan.bump.length, linked, closed };
+  return { dryRun: false, ...out, created, bumped: plan.bump.length, linked, closed, haulMarked };
 }
 
 async function writeDvirLinks(db, links) {

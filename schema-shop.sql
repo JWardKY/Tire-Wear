@@ -3213,3 +3213,11 @@ create policy "tw_dvir_photo_read" on storage.objects for select to anon
 drop policy if exists "tw_dvir_photo_insert" on storage.objects;
 create policy "tw_dvir_photo_insert" on storage.objects for insert to anon
   with check (bucket_id = 'dvir-photos');
+
+-- ── Which trucks are the Haul Division ──
+-- Motive's "Haul Division" group and every group under it (Dump Trucks,
+-- Asphalt Tankers, Haul CDL, ...). Not the unit number: HT-746 and HT-712
+-- are HT- trucks in other divisions, and LT-1226 and A-82 are in the haul
+-- group. The nightly sync refreshes this from Motive; the defect import,
+-- the DVIR photos and the Motive write-back only touch trucks marked true.
+alter table tw_vehicles add column if not exists motive_haul boolean;

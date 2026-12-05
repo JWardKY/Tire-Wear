@@ -15,12 +15,13 @@
 
      node scripts/test-writeback.mjs
 */
-import { whoRepaired, pickPending, planResolve, checkAgainstMotive, confirmAgainstMotive,
+import { whoRepaired, pickPending, planResolve as planResolve0, checkAgainstMotive, confirmAgainstMotive,
   partsStatus } from "../netlify/functions/lib/motive.mjs";
 import { runResolve, fromOf } from "../netlify/functions/lib/resolve.mjs";
 import { makeChecks, report } from "./_testkit.mjs";
 
 const { state, is, truthy } = makeChecks();
+const planResolve = (p, o = {}) => planResolve0(p, { haul: new Set(["DT-1", "DT-2"]), ...o });
 
 const ROSTER = [
   { name: "Alex Testmech", email: "alex_testmech@theallen.com", motive_user_id: 111 },
@@ -52,6 +53,13 @@ const pend = (over = {}) => ({
   const q = planResolve([pend({ repairedBy: "stranger@theallen.com" })], { roster: ROSTER });
   is(q.calls.length, 0, "an email that matches nobody is not sent");
   truthy(/matches no mechanic/.test(q.skipped[0]?.why || ""), "…and the dry run says why");
+}
+
+{
+  const q = planResolve0([pend()], { roster: ROSTER });
+  is(q.calls.length, 0, "with no Haul Division list, nothing is sent at all");
+  const r = planResolve([pend({ unit: "HT-746" })], { roster: ROSTER });
+  is(r.calls.length, 0, "a truck outside the Haul Division is never sent");
 }
 
 console.log("\n── only repairs after the switch ──");
@@ -142,8 +150,16 @@ function fakeMotive(reports, { ignorePuts = new Set() } = {}) {
       puts.push({ id, body });
       const r = reports.find((x) => x.id === id);
       if (!r) return json({ error: "not found" }, 404);
+      /* What the real Motive answered on 12/05: a wrapped body is not
+         read at all, and a flat one needs the report's time and a
+         mechanic_signed_at on every entry. */
+      if (body.inspection_report) return json({ error_message: "time is missing" }, 400);
+      const missing = [!body.time && "time is missing",
+        (body.defect_statuses || []).some((st) => !st.mechanic_signed_at)
+          && "defect_statuses[mechanic_signed_at] is missing"].filter(Boolean);
+      if (missing.length) return json({ error_message: missing.join(", ") }, 400);
       if (!ignorePuts.has(id)) {
-        for (const st of (body.inspection_report || body).defect_statuses) {
+        for (const st of body.defect_statuses) {
           for (const pid of st.resolved_defects) {
             const part = r.inspected_parts.find((p) => p.id === pid);
             if (part) { part.status = st.status; part.mechanic_details = { mechanic_name: st.mechanic_name }; }
@@ -162,7 +178,8 @@ const FROM = "2026-12-05T00:00:00.000Z";
 function world() {
   const tables = {
     tw_mechanics: ROSTER.map((m) => ({ ...m })),
-    tw_vehicles: [{ number: "DT-1", motive_vehicle_id: 7 }, { number: "DT-2", motive_vehicle_id: 8 }],
+    tw_vehicles: [{ number: "DT-1", motive_vehicle_id: 7, motive_haul: true },
+                  { number: "DT-2", motive_vehicle_id: 8, motive_haul: true }],
     tw_defects: [
       { id: "d-new", defect_key: "motive:900:1", state: "repaired", source: "motive",
         repaired_by: "alex_testmech@theallen.com", repaired_at: "2026-12-05T09:00:00Z", repair_note: "Patched", category: "Tires" },
@@ -182,12 +199,12 @@ function world() {
     tw_work_log: [],
   };
   const reports = [
-    { id: 555, log_id: 900, date: "2026-12-01", inspected_parts: [
+    { id: 555, log_id: 900, date: "2026-12-01", time: "2026-12-01T11:02:00Z", inspected_parts: [
       { id: 1, status: "open" },
       { id: 2, status: "repaired", mechanic_details: { mechanic_name: "Real Mechanic" } },
       { id: 3, status: "open" },
     ] },
-    { id: 666, log_id: 901, date: "2026-12-02", inspected_parts: [{ id: 4, status: "open" }] },
+    { id: 666, log_id: 901, date: "2026-12-02", time: "2026-12-02T10:40:00Z", inspected_parts: [{ id: 4, status: "open" }] },
   ];
   return { tables, reports };
 }
@@ -213,8 +230,10 @@ console.log("\n── a run ──");
   const { db } = fakeDb(tables);
   const r = await runResolve({ motiveKey: "k", enabled: true, from: FROM, db }, { write: true });
   const to555 = puts.filter((p) => p.id === 555);
-  is(to555.length, 1, "one update to the report with the new repair on it");
-  const sent = (to555[0]?.body.inspection_report || to555[0]?.body || {}).defect_statuses || [];
+  is(to555.length, 1, "one update to the report with the new repair on it — the first form Motive takes");
+  is(to555[0]?.body.time, "2026-12-01T11:02:00Z", "it carries the report's own inspection time, unchanged");
+  const sent = (to555[0]?.body || {}).defect_statuses || [];
+  is(sent[0]?.mechanic_signed_at, "2026-12-05T09:00:00.000Z", "…and when the mechanic recorded the repair");
   is(sent.flatMap((s) => s.resolved_defects).join(","), "1",
     "it carries only the new repair — not the one resolved by hand, not the old one");
   is(sent[0]?.mechanic_name, "Alex Testmech", "under the mechanic's name, not his email");

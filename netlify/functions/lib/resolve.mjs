@@ -29,7 +29,7 @@
 
 import { createClient } from "@supabase/supabase-js";
 import { findReport, partsStatus, checkAgainstMotive, confirmAgainstMotive,
-  putDefectStatuses, planResolve, pickPending } from "./motive.mjs";
+  putDefectStatuses, planResolve, pickPending, haulUnits } from "./motive.mjs";
 
 export const MAX_ATTEMPTS = 3;
 
@@ -90,10 +90,12 @@ async function roster(db) {
 }
 
 async function vehicleMotiveIds(db) {
-  const { data, error } = await db.from("tw_vehicles").select("number,motive_vehicle_id");
+  const { data, error } = await db.from("tw_vehicles").select("number,motive_vehicle_id,motive_haul");
   if (error) throw error;
   const m = new Map();
   for (const r of data || []) if (r.motive_vehicle_id) m.set(r.number, Number(r.motive_vehicle_id));
+  /* Only the Haul Division's trucks are ever sent; see HAUL_GROUP. */
+  m.haul = haulUnits(data || []);
   return m;
 }
 
@@ -119,11 +121,12 @@ export async function runResolve({ motiveKey, enabled, from = null, db }, { writ
       source: d.source,
       repairedBy: d.repaired_by,
       repairNote: d.repair_note,
+      repairedAt: d.repaired_at,
       sentBy: l.sent_by,
       want,
     }));
 
-  const plan = planResolve(pending, { roster: people, limit });
+  const plan = planResolve(pending, { roster: people, limit, haul: vehicles.haul });
   const out = {
     from,
     /* Repaired before `from`: never sent, by design. */
@@ -201,7 +204,8 @@ export async function runResolve({ motiveKey, enabled, from = null, db }, { writ
         continue;
       }
 
-      const res = await putDefectStatuses(motiveKey, reportId, send.defect_statuses);
+      const res = await putDefectStatuses(motiveKey, reportId, send.defect_statuses,
+                                          { time: report.time });
       if (!res.ok) throw Object.assign(new Error(`Motive ${res.status}: ${res.text}`), { links: send.links });
 
       /* Read back. Only what reads back as sent is stamped; the rest
