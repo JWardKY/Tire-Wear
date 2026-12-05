@@ -411,7 +411,7 @@ check before anything is booked. It is on finished orders too, because the invoi
 usually turns up after the job is closed. Cancelled orders take nothing.
 
 **How it works.** The phone shrinks the photo to 1600px on its long side (a few hundred
-KB) and posts it to `netlify/functions/slip-read.mjs`, which has Claude read it into a
+KB) and posts it to `netlify/functions/slip-read.mjs`, which has Grok (xAI) read it into a
 fixed shape: vendor, slip or invoice number, date, any reference written on it, and per
 line the part number, description, quantity, price each and extended price. It writes
 nothing. The review screen then matches each line to the catalog and the vendor to
@@ -461,16 +461,17 @@ the order.
 1. ~~Run the new section at the bottom of `schema-shop.sql` (the `tw_slips` table, the
    `slips` bucket and its policies, `tw_apply_slip`) in the live project.~~ Done
    12/04/2026.
-2. Set **`ANTHROPIC_API_KEY`** in Netlify's environment variables (scope: Functions) —
-   a key from an Allen account on the Claude Console. Without it the button answers that
-   reading slips is not switched on yet. If instead the site uses Netlify's AI Gateway,
-   Netlify injects the key itself and nothing needs setting.
+2. Set **`XAI_API_KEY`** in Netlify's environment variables (scope: Functions) —
+   a key from the company's xAI account (console.x.ai). Without it the button answers that
+   reading slips is not switched on yet; with a wrong key it says the key was refused.
 3. Redeploy so the function picks the key up.
 
-**Cost and limits.** It reads with Claude Opus 5.5 (`claude-opus-5-5`; override with
-`SLIP_MODEL`), roughly 5–8 cents a slip. A reading takes about 10–30 seconds; Netlify
-allows a synchronous function 60. On the API directly it asks for server-side fallbacks,
-so a slip the model declines is retried on another model rather than failing.
+**Cost and limits.** It reads with Grok 4.7 (`grok-4.7`; override with `SLIP_MODEL`)
+through xAI's Responses API, at medium reasoning effort — xAI's default, high, is slower
+and Netlify allows a synchronous function 60 seconds. Each request is sent with
+`store: false`, because xAI otherwise keeps requests for 30 days and these are invoices.
+A dropped connection or a server error is retried once. If xAI ever retires `grok-4.7`,
+set `SLIP_MODEL` to its successor; no code change is needed.
 
 **Who can call it.** The page's Supabase key is public and the site has no password, so
 the function only reads for a work order that exists and is not cancelled, and Netlify
@@ -1334,7 +1335,7 @@ none, because somebody follows it.
 | `src/SlipScan.jsx` | Scanning a slip onto a work order, and the slips on an order's page |
 | `src/slipMatch.js` | A read slip against the catalog and vendors. Pure |
 | `src/slipData.js` | Shrinking the photo, reading it, storing it, booking it |
-| `netlify/functions/slip-read.mjs` | Has Claude read a slip photo. Writes nothing |
+| `netlify/functions/slip-read.mjs` | Has Grok (xAI) read a slip photo. Writes nothing |
 | `netlify/functions/lib/slip.mjs` | The prompt, the schema and the arithmetic checks |
 | `scripts/test-slip.mjs` | Reading and matching a slip. No key needed |
 | `scripts/test-slipboard.mjs` | Scanning a slip in a real browser at iPad size. Needs the app served |
