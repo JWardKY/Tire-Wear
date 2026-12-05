@@ -7,18 +7,22 @@
 
    Run:  node scripts/test-motive.mjs
 */
-import { planOdometer, planDefects, planClosuresFromParts, planResolve, pickPending, CLOSE_GUARD }
-  from "../netlify/functions/lib/motive.mjs";
+import { planOdometer, planDefects, planClosuresFromParts, planResolve as planResolve0, pickPending,
+  CLOSE_GUARD, haulFromGroups } from "../netlify/functions/lib/motive.mjs";
+import { planHaul } from "../netlify/functions/lib/sync.mjs";
 import { compareOdometers } from "../netlify/functions/lib/motive.mjs";
 import { makeChecks, report } from "./_testkit.mjs";
 
 const { state, is, truthy } = makeChecks();
 
 const VEH = [
-  { id: "v1", number: "DT-882", motive_vehicle_id: 101, active: true },
-  { id: "v2", number: "DT-901", motive_vehicle_id: 102, active: true },
-  { id: "v3", number: "HT-140", motive_vehicle_id: null, active: true },
+  { id: "v1", number: "DT-882", motive_vehicle_id: 101, active: true, motive_haul: true },
+  { id: "v2", number: "DT-901", motive_vehicle_id: 102, active: true, motive_haul: true },
+  { id: "v3", number: "HT-140", motive_vehicle_id: null, active: true, motive_haul: true },
 ];
+/* The write-back only ever sends for these. */
+const HAUL = new Set(["DT-882", "DT-867", "DT-866", "DT-901"]);
+const planResolve = (p, o = {}) => planResolve0(p, { haul: HAUL, ...o });
 const at = (d) => `${d}T12:00:00Z`;
 const pendOf = (over = {}) => ({
   linkId: "l1", logId: 1, partId: 2, reportId: 3, unit: "DT-882", reportedOn: "2026-09-04",
@@ -186,8 +190,9 @@ const d = (o) => ({
 }
 
 {
-  const p = planDefects([d({ motiveVehicleId: 999, unit: "DT-1999" })], VEH, []);
-  is(p.create[0]?.vehicle_id, null, "a defect on a haul truck we have not added yet is still recorded");
+  const p = planDefects([d({ motiveVehicleId: 999, unit: "DT-1999" })], VEH, [],
+    { haul: new Set(["DT-1999"]) });
+  is(p.create[0]?.vehicle_id, null, "a haul truck Motive has that we have not added yet is still recorded");
   is(p.create[0]?.unit_number, "DT-1999", "under Motive's unit number, so it is not lost");
 }
 
@@ -195,22 +200,58 @@ const d = (o) => ({
 
 {
   const p = planDefects([
-    d({ key: "motive:1:1", motiveVehicleId: 999, unit: "LT-512" }),
+    d({ key: "motive:1:1", motiveVehicleId: 999, unit: "LT-1143" }),
     d({ key: "motive:2:2", motiveVehicleId: 998, unit: "RL-3" }),
     d({ key: "motive:3:3", motiveVehicleId: 997, unit: "GHOST-1" }),
     d({ key: "motive:4:4", motiveVehicleId: null, unit: "HT-140" }),
   ], VEH, []);
-  is(p.create.map((r) => r.unit_number).join(), "HT-140", "only DT and HT trucks' DVIRs come onto the board");
-  is(p.otherDivision.length, 3, "the light trucks and equipment are counted and left in Motive");
+  is(p.create.map((r) => r.unit_number).join(), "HT-140", "only the Haul Division's DVIRs come onto the board");
+  is(p.otherDivision.length, 3, "the rest are counted and left in Motive");
   is(p.links.length, 1, "…and no DVIR link is kept for them");
 }
 
 {
-  /* By number, not by the division column: a haul truck filed under
-     another code is still a haul truck. */
-  const p = planDefects([d({ motiveVehicleId: 555, unit: "DT-1813" })],
-    [...VEH, { id: "v9", number: "DT-1813", motive_vehicle_id: 555, division: "OT", active: true }], []);
-  is(p.create.length, 1, "a DT truck filed under division OT is still imported");
+  /* By Motive's group, not the unit number or the division column. */
+  const fleet = [...VEH,
+    { id: "v9", number: "DT-1813", motive_vehicle_id: 555, division: "OT", active: true, motive_haul: true },
+    { id: "v8", number: "HT-746", motive_vehicle_id: 556, division: "HT", active: true, motive_haul: false },
+    { id: "v7", number: "LT-1226", motive_vehicle_id: 557, division: "LT", active: true, motive_haul: true }];
+  const p = planDefects([d({ key: "motive:5:5", motiveVehicleId: 555, unit: "DT-1813" }),
+                         d({ key: "motive:6:6", motiveVehicleId: 556, unit: "HT-746" }),
+                         d({ key: "motive:7:7", motiveVehicleId: 557, unit: "LT-1226" })], fleet, []);
+  is(p.create.map((r) => r.unit_number).sort().join(), "DT-1813,LT-1226",
+    "a haul truck filed under OT, and an LT in the haul group, come in; an HT truck outside it does not");
+}
+
+{
+  const groups = [
+    { group: { id: 74421, name: "Haul Division ", parent_id: null } },
+    { group: { id: 170056, name: "Dump Trucks", parent_id: 74421 } },
+    { group: { id: 170057, name: "Asphalt Tankers", parent_id: 74421 } },
+    { group: { id: 9, name: "Sub of tankers", parent_id: 170057 } },
+    { group: { id: 95070, name: "Construction", parent_id: null } },
+  ];
+  const vehicles = [
+    { vehicle: { id: 1, number: "DT-882", group_ids: [170056] } },
+    { vehicle: { id: 2, number: "HT-1119", group_ids: [9] } },
+    { vehicle: { id: 3, number: "HT-746", group_ids: [95070] } },
+    { vehicle: { id: 4, number: "DT-807", group_ids: [170056, 74421] } },
+  ];
+  const h = haulFromGroups(groups, vehicles);
+  is([...h.numbers].sort().join(), "DT-807,DT-882,HT-1119", "the group and everything under it, at any depth");
+  is(h.ids.has("3"), false, "a truck in another division is not in it");
+  is(haulFromGroups(groups.slice(1), vehicles), null, "no Haul Division group is no answer, not an empty fleet");
+
+  const fleet = Array.from({ length: 20 }, (_, i) =>
+    ({ id: `v${i}`, number: `DT-${900 + i}`, motive_vehicle_id: 100 + i, motive_haul: true }));
+  const keep = planHaul(fleet, { ids: new Set(fleet.slice(0, 19).map((v) => String(v.motive_vehicle_id))), numbers: new Set() });
+  is(keep.source, "motive", "a normal day's group is used");
+  is(keep.changes.map((c) => `${c.number}:${c.motive_haul}`).join(), "DT-919:false", "…and only what changed is written");
+  const drop = planHaul(fleet, { ids: new Set(["100", "101"]), numbers: new Set() });
+  is(drop.source, "saved", "a group that would drop most of the fleet is not believed");
+  truthy(/not applied/.test(drop.refused || "") && drop.changes.length === 0, "…nothing is changed, and it says why");
+  is(drop.haul.size, 20, "…and yesterday's marks are used");
+  is(planHaul(fleet, null).source, "saved", "no group read, yesterday's marks");
 }
 
 {
@@ -718,7 +759,7 @@ const ok = (body) => new Response(JSON.stringify(body), { status: 200 });
   const p = planDefects(
     [{ key: "motive:9:9", unit: "DT-882", category: "Brakes", note: "grinding",
        date: "2026-08-20", unsafe: false }],
-    [{ id: "v1", number: "DT-882", motive_vehicle_id: null, active: true }],
+    [{ id: "v1", number: "DT-882", motive_vehicle_id: null, active: true, motive_haul: true }],
     existing);
   is(p.bump.length, 0, "a new report of a closed fault does not reopen the closed row");
   is(p.create.length, 1, "it is a new defect instead");

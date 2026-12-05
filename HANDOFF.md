@@ -1678,18 +1678,22 @@ sent; without that rule, the first run would certify months of repairs at once.
   the DVIR changed. A repair is only stamped as sent once the part reads back as
   repaired; otherwise it counts an attempt and says what Motive still shows.
 
-**Haul Division only.** The import, the photos and the write-back only touch DT-
-and HT- units. Motive holds the whole company; the light trucks and equipment are
-left there. By unit number, not the division column, which has a haul truck filed
-under OT.
+**Haul Division only.** The import, the photos and the write-back only touch
+trucks in Motive's "Haul Division" group or a group under it (Dump Trucks, Asphalt
+Tankers, Haul CDL, Haul NON CDL, Mechanic/Parts/Shop) — 81 trucks in Motive, 64
+of them in this app. Not the unit number: the first version went by DT-/HT- and
+sent a repair on HT-746, which is not haul; only 8 of the 87 HT trucks are in the
+group, and LT-1226 and A-82 are. The nightly sync reads the group and keeps
+`tw_vehicles.motive_haul` in step; a read that fails, a missing group, or a list
+that would drop more than half the marked trucks is not applied.
 
-**DVIR photos.** `netlify/functions/dvir-photos.mjs` runs at :17 every hour. It
+**DVIR photos.** `netlify/functions/dvir-photos.mjs` runs twice an hour. It
 reads each Motive defect's DVIR once, copies the driver's photo into the
 `dvir-photos` bucket — Motive's own link dies in fifteen minutes, so the photo is
 kept, not the link — and fills in the driver, the odometer and pre/post-trip. It
-works inside a 20-second budget, newest first, so the backlog fills in over a day
-and a new write-up has its photo within the hour of the midnight sync. A defect
-whose DVIR cannot be read is tried three times and then left. The photo shows on
+works inside a 6-second budget at :17 and :47 (Netlify's scheduler stops waiting
+at about ten seconds and starts a run again), newest first, so the backlog fills
+in over a day. A defect whose DVIR cannot be read is tried three times and then left. The photo shows on
 the Defects board (tap for full size) and on the work order raised from it.
 `motive-sync?what=photos&write=1` runs it on demand.
 

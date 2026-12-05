@@ -562,6 +562,7 @@
       "model",
       "model_year",
       "motive_asset_id",
+      "motive_haul",
       "motive_vehicle_id",
       "notes",
       "number",

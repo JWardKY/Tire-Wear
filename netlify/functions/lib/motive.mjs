@@ -302,15 +302,62 @@ export function compareOdometers(fromMotive, vehicles, latestByVehicle) {
    A REPAIRED defect is never matched against. If the mirror was fixed and
    is written up again, it genuinely broke again, and that is a new job —
    not a reopening of the closed one. */
-/* The Haul Division: the DT and HT trucks. Motive holds the whole
-   company — light trucks, equipment, other divisions — and only the haul
-   fleet's DVIRs belong on this shop's board, get their photos copied, or
-   have repairs sent back from here. Decided by the unit number, not the
-   division column, which has haul trucks filed under other codes (a new
-   DT truck sat under OT). */
-export const isHaulUnit = (unit) => /^(DT|HT)-/i.test(String(unit || "").trim());
+/* The Haul Division, as Motive files it: the trucks in its "Haul
+   Division" group or any group under it (Dump Trucks, Asphalt Tankers,
+   Haul CDL, ...). Motive holds the whole company, and only these trucks'
+   DVIRs belong on this shop's board, get their photos copied, or have
+   repairs sent back from here.
 
-export function planDefects(fromMotive, vehicles, existing) {
+   Not the unit number: HT-746 and HT-712 are HT- trucks in other
+   divisions, and LT-1226 and A-82 are in the haul group. Not the app's
+   division column either, which has haul trucks filed under OT. The
+   nightly sync reads the group and keeps tw_vehicles.motive_haul in
+   step; everything else reads that column. */
+export const HAUL_GROUP = "Haul Division";
+const unitKey = (u) => String(u || "").trim().toUpperCase();
+
+export function haulUnits(vehicles = []) {
+  return new Set(vehicles.filter((v) => v.motive_haul === true).map((v) => unitKey(v.number)));
+}
+export const isHaulUnit = (unit, haul) => !!haul && haul.has(unitKey(unit));
+
+/* Which Motive vehicles are in the group, from the group tree and each
+   vehicle's group_ids. Pure, so it can be tested on fixtures. Null when
+   there is no such group — a renamed group must not read as "no trucks". */
+export function haulFromGroups(groups = [], vehicles = [], name = HAUL_GROUP) {
+  const g = groups.map((w) => w.group || w);
+  const root = g.find((x) => String(x.name || "").trim().toLowerCase() === name.toLowerCase());
+  if (!root) return null;
+  const inTree = new Set([String(root.id)]);
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const x of g) {
+      if (x.parent_id != null && inTree.has(String(x.parent_id)) && !inTree.has(String(x.id))) {
+        inTree.add(String(x.id)); grew = true;
+      }
+    }
+  }
+  const ids = new Set(), numbers = new Set();
+  for (const w of vehicles) {
+    const v = w.vehicle || w;
+    if ((v.group_ids || []).some((id) => inTree.has(String(id)))) {
+      ids.add(String(v.id));
+      if (v.number) numbers.add(unitKey(v.number));
+    }
+  }
+  return { groupId: root.id, groups: inTree.size, ids, numbers };
+}
+
+export async function fetchHaul(key) {
+  const [groups, vehicles] = await Promise.all([
+    motiveAll("/v1/groups", key, {}, (d) => d.groups || []),
+    motiveAll("/v1/vehicles", key, {}, (d) => d.vehicles || []),
+  ]);
+  return haulFromGroups(groups, vehicles);
+}
+
+export function planDefects(fromMotive, vehicles, existing, { haul = null } = {}) {
+  const haulSet = haul || haulUnits(vehicles);
   const byMotiveId = new Map(
     vehicles.filter((v) => v.motive_vehicle_id != null)
             .map((v) => [String(v.motive_vehicle_id), v])
@@ -353,7 +400,7 @@ export function planDefects(fromMotive, vehicles, existing) {
     const v = (d.motiveVehicleId != null && byMotiveId.get(String(d.motiveVehicleId)))
       || byNumber.get(norm(d.unit)) || null;
     const unit = v ? v.number : (d.unit || "unknown");
-    if (!isHaulUnit(unit)) { otherDivision.push(unit); continue; }
+    if (!isHaulUnit(unit, haulSet)) { otherDivision.push(unit); continue; }
     const date = d.date || todayISO();
 
     const open = openIdx.get(faultOf(unit, d.category, d.note));
@@ -899,7 +946,7 @@ export function pickPending(links, defectsById, { maxAttempts = 3, from = null }
    their own name against their own parts rather than one being credited
    with both. */
 export function planResolve(pending, { mechanics = new Map(), roster = null, limit = 25,
-                                      now = new Date().toISOString() } = {}) {
+                                      now = new Date().toISOString(), haul = null } = {}) {
   const calls = [];
   const skipped = [];
   const byReport = new Map();
@@ -911,7 +958,8 @@ export function planResolve(pending, { mechanics = new Map(), roster = null, lim
        and a query that quietly widened is not something to find out
        about afterwards. */
     if (p.source !== "motive") { skipped.push({ ...p, why: "not a Motive defect" }); continue; }
-    if (!isHaulUnit(p.unit)) { skipped.push({ ...p, why: "not a Haul Division truck" }); continue; }
+    /* No list means no sending: the safe way for a missing list to fail. */
+    if (!isHaulUnit(p.unit, haul)) { skipped.push({ ...p, why: "not a Haul Division truck" }); continue; }
     if (!p.partId || !p.logId) { skipped.push({ ...p, why: "no Motive ids" }); continue; }
     if (p.want === "repaired") {
       if (p.state !== "repaired") { skipped.push({ ...p, why: `state is ${p.state}` }); continue; }

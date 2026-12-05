@@ -15,12 +15,13 @@
 
      node scripts/test-writeback.mjs
 */
-import { whoRepaired, pickPending, planResolve, checkAgainstMotive, confirmAgainstMotive,
+import { whoRepaired, pickPending, planResolve as planResolve0, checkAgainstMotive, confirmAgainstMotive,
   partsStatus } from "../netlify/functions/lib/motive.mjs";
 import { runResolve, fromOf } from "../netlify/functions/lib/resolve.mjs";
 import { makeChecks, report } from "./_testkit.mjs";
 
 const { state, is, truthy } = makeChecks();
+const planResolve = (p, o = {}) => planResolve0(p, { haul: new Set(["DT-1", "DT-2"]), ...o });
 
 const ROSTER = [
   { name: "Alex Testmech", email: "alex_testmech@theallen.com", motive_user_id: 111 },
@@ -52,6 +53,13 @@ const pend = (over = {}) => ({
   const q = planResolve([pend({ repairedBy: "stranger@theallen.com" })], { roster: ROSTER });
   is(q.calls.length, 0, "an email that matches nobody is not sent");
   truthy(/matches no mechanic/.test(q.skipped[0]?.why || ""), "…and the dry run says why");
+}
+
+{
+  const q = planResolve0([pend()], { roster: ROSTER });
+  is(q.calls.length, 0, "with no Haul Division list, nothing is sent at all");
+  const r = planResolve([pend({ unit: "HT-746" })], { roster: ROSTER });
+  is(r.calls.length, 0, "a truck outside the Haul Division is never sent");
 }
 
 console.log("\n── only repairs after the switch ──");
@@ -170,7 +178,8 @@ const FROM = "2026-12-05T00:00:00.000Z";
 function world() {
   const tables = {
     tw_mechanics: ROSTER.map((m) => ({ ...m })),
-    tw_vehicles: [{ number: "DT-1", motive_vehicle_id: 7 }, { number: "DT-2", motive_vehicle_id: 8 }],
+    tw_vehicles: [{ number: "DT-1", motive_vehicle_id: 7, motive_haul: true },
+                  { number: "DT-2", motive_vehicle_id: 8, motive_haul: true }],
     tw_defects: [
       { id: "d-new", defect_key: "motive:900:1", state: "repaired", source: "motive",
         repaired_by: "alex_testmech@theallen.com", repaired_at: "2026-12-05T09:00:00Z", repair_note: "Patched", category: "Tires" },
