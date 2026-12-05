@@ -82,7 +82,7 @@ export default async (req) => {
        storage and our own defect rows, so it needs write=1 like the
        rest and nothing more. */
     if (what === "photos" && wants)
-      out.photos = await runPhotos(ctx, { budgetMs: 20000,
+      out.photos = await runPhotos(ctx, { budgetMs: 6000,
         limit: Math.min(Math.max(Number(q.get("limit")) || 40, 1), 100) });
     if (what === "resolve")
       out.resolve = await runResolve(resolveEnv(), {

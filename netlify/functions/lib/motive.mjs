@@ -662,12 +662,23 @@ export { MotiveError, WHICH_ODOMETER };
 
 const RESOLVE_STATUS = "repaired";
 
-/* Motive's docs are not reachable from the build environment, so the
-   request envelope is the one thing here that was not verified against a
-   live response. Their other update endpoints wrap the body in the
-   resource name, so that is the default; a 400 or 422 retries once
-   unwrapped and the result says which shape Motive took. A rejected
-   request changed nothing, so the retry cannot double-apply. */
+/* The request, as Motive actually takes it. Its docs are not reachable
+   from the build environment; this shape comes from Motive's own answers
+   to the first live write on 12/05:
+
+     {inspection_report: {defect_statuses}} -> 400 "time is missing"
+       (it never looked at defect_statuses: the wrapper is ignored)
+     {defect_statuses}                      -> 400 "time is missing,
+       defect_statuses is invalid, defect_statuses[mechanic_signed_at]
+       is missing"
+
+   So the body is flat, carries the report's `time`, and every
+   defect_statuses entry carries mechanic_signed_at. `time` is sent as
+   the report's own inspection time, read from the report a moment
+   before, so the update cannot move the inspection to another time.
+   The wrapped form is kept as a fallback on a 400/422 only; a rejected
+   request changed nothing, so the retry cannot double-apply, and the
+   read-back in resolve.mjs is what decides whether it worked. */
 async function putJSON(path, key, body) {
   const res = await fetch(new URL(BASE + path), {
     method: "PUT",
@@ -682,15 +693,18 @@ async function putJSON(path, key, body) {
   return { ok: res.ok, status: res.status, text: (await res.text()).slice(0, 500) };
 }
 
-export async function putDefectStatuses(key, reportId, defectStatuses) {
-  const inner = { defect_statuses: defectStatuses };
-  let r = await putJSON(`/v2/inspection_reports/${reportId}`, key,
-                        { inspection_report: inner });
-  let shape = "wrapped";
+export function resolveBody(defectStatuses, { time } = {}) {
+  return { ...(time ? { time } : {}), defect_statuses: defectStatuses };
+}
+
+export async function putDefectStatuses(key, reportId, defectStatuses, { time } = {}) {
+  const inner = resolveBody(defectStatuses, { time });
+  let r = await putJSON(`/v2/inspection_reports/${reportId}`, key, inner);
+  let shape = "flat";
   if (!r.ok && (r.status === 400 || r.status === 422)) {
-    const flat = await putJSON(`/v2/inspection_reports/${reportId}`, key, inner);
-    if (flat.ok) { r = flat; shape = "flat"; }
-    else r = { ...r, text: `${r.text} | unwrapped retry: ${flat.status} ${flat.text}` };
+    const wrapped = await putJSON(`/v2/inspection_reports/${reportId}`, key, { inspection_report: inner });
+    if (wrapped.ok) { r = wrapped; shape = "wrapped"; }
+    else r = { ...r, text: `${r.text} | wrapped retry: ${wrapped.status} ${wrapped.text}` };
   }
   return { ...r, shape };
 }
@@ -884,7 +898,8 @@ export function pickPending(links, defectsById, { maxAttempts = 3, from = null }
    pair: two mechanics who fixed two faults on the same DVIR each get
    their own name against their own parts rather than one being credited
    with both. */
-export function planResolve(pending, { mechanics = new Map(), roster = null, limit = 25 } = {}) {
+export function planResolve(pending, { mechanics = new Map(), roster = null, limit = 25,
+                                      now = new Date().toISOString() } = {}) {
   const calls = [];
   const skipped = [];
   const byReport = new Map();
@@ -931,7 +946,12 @@ export function planResolve(pending, { mechanics = new Map(), roster = null, lim
       const note = p.want === "open"
         ? "Reopened in the shop — the fault is still present."
         : ((p.repairNote || "").trim() || "Repaired");
-      const gk = `${p.want}|${who}|${note}`;
+      /* When the mechanic recorded it, which Motive requires on every
+         entry. A reopen is said now. Part of the grouping, so two repairs
+         at different times on one DVIR each carry their own. */
+      const signedAt = p.want === "repaired" && p.repairedAt
+        ? new Date(p.repairedAt).toISOString() : now;
+      const gk = `${p.want}|${who}|${note}|${signedAt}`;
       if (!groups.has(gk)) {
         /* Sent when we know it. Most of the shop are Motive users, but
            the names do not always match — Dylan/Dillon, Isaah/Isiaih —
@@ -942,6 +962,7 @@ export function planResolve(pending, { mechanics = new Map(), roster = null, lim
           ...(id ? { mechanic_id: id } : {}),
           mechanic_name: who,
           mechanic_note: note,
+          mechanic_signed_at: signedAt,
           status: p.want,
           resolved_defects: [],
         });

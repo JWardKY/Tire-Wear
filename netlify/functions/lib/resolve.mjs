@@ -119,6 +119,7 @@ export async function runResolve({ motiveKey, enabled, from = null, db }, { writ
       source: d.source,
       repairedBy: d.repaired_by,
       repairNote: d.repair_note,
+      repairedAt: d.repaired_at,
       sentBy: l.sent_by,
       want,
     }));
@@ -201,7 +202,8 @@ export async function runResolve({ motiveKey, enabled, from = null, db }, { writ
         continue;
       }
 
-      const res = await putDefectStatuses(motiveKey, reportId, send.defect_statuses);
+      const res = await putDefectStatuses(motiveKey, reportId, send.defect_statuses,
+                                          { time: report.time });
       if (!res.ok) throw Object.assign(new Error(`Motive ${res.status}: ${res.text}`), { links: send.links });
 
       /* Read back. Only what reads back as sent is stamped; the rest
