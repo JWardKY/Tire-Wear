@@ -104,17 +104,21 @@ function world() {
     } }) },
   };
   const calls = [];
+  const motiveDays = [];
   globalThis.fetch = async (url) => {
     const u = new URL(String(url));
     calls.push(u.host + u.pathname);
     if (u.host === "photos.example") {
       return new Response(new Uint8Array([0xff, 0xd8, 0xff, 1, 2, 3]), { status: 200, headers: { "content-type": "image/jpeg" } });
     }
-    const day = u.searchParams.get("start_date");
-    const reps = day === "2026-11-06" ? [{ inspection_report: JSON.parse(JSON.stringify(REPORT)) }] : [];
+    const from = u.searchParams.get("start_date"), to = u.searchParams.get("end_date");
+    const truck = u.searchParams.getAll("vehicle_ids");
+    if (!truck.length) motiveDays.push(from);
+    const hit = REPORT.date >= from && REPORT.date <= to && (!truck.length || truck.includes("6872410"));
+    const reps = hit ? [{ inspection_report: JSON.parse(JSON.stringify(REPORT)) }] : [];
     return new Response(JSON.stringify({ inspection_reports: reps }), { status: 200 });
   };
-  return { tables, stored, updates, db, calls };
+  return { tables, stored, updates, db, calls, motiveDays };
 }
 const row = (tables, id) => tables.tw_defects.find((d) => d.id === id);
 
@@ -140,12 +144,21 @@ console.log("\n── a run ──");
   is(out.photos, 1, "the run says one photo");
   is(out.noPhoto, 1, "…one with none");
   is(out.failed, 1, "…and one it could not read");
+  is(w.motiveDays.length, 0, "it only ever asks for the one truck's DVIRs, never the whole company's day");
 
   const again = await runPhotos({ motiveKey: "k", db: w.db }, { budgetMs: 60000 });
   is(again.looked, 1, "run again, only the one it could not read is tried");
   await runPhotos({ motiveKey: "k", db: w.db }, { budgetMs: 60000 });
   const fourth = await runPhotos({ motiveKey: "k", db: w.db }, { budgetMs: 60000 });
   is(fourth.looked, 0, `after ${MAX_TRIES} tries it stops being tried`);
+}
+
+{
+  const w = world();
+  w.tables.tw_defect_dvirs[0].reported_on = "2026-11-07";
+  row(w.tables, "flat").first_reported = "2026-11-07";
+  await runPhotos({ motiveKey: "k", db: w.db }, { budgetMs: 60000 });
+  is(row(w.tables, "flat").photo_path, "DT-1/900-11.jpg", "a DVIR Motive files a day off from ours is still found");
 }
 
 {
