@@ -1681,6 +1681,15 @@ the 86 defects repaired here between August and then were deliberately left out
 — most were closed in batches under one name with no note — and were handed over
 as a list to close in Motive by hand. With the switch on and no date, nothing is
 sent; without that rule, the first run would certify months of repairs at once.
+Later on 12/05 Jason asked for those to be closed in Motive after all, and the
+date was moved back to 2026-08-01, so the backlog went out under the names the
+app holds. Nine of them were repeat write-ups whose DVIR link sat on the closed
+original; each link was moved to the defect whose own key it is.
+
+**Closing here.** Once Motive reads back repaired on every DVIR a repaired
+defect was written up on, the defect closes here too and the work log says
+why. The nightly sync only reads a fortnight of DVIRs, so without this an older
+repair sent to Motive would wait on "waiting to be closed in Motive" for ever.
 
 **Three more fences, added when it was switched on.**
 - *A name, never an email.* A repair recorded under an email address goes out
