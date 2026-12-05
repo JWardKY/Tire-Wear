@@ -8,6 +8,7 @@ import { sayOffline } from "./dbError.js";
 import { packet } from "./workOrderPage.js";
 import SlipScanDialog, { SlipsOnOrder } from "./SlipScan.jsx";
 import { DvirOnOrder } from "./DvirPhoto.jsx";
+import { OrderPhotos } from "./ShopPhotos.jsx";
 import { actionsFor, isClosed, formOf, whyNotSaveable, changesOf, sayChanges, PRIORITIES,
   whyNotCancelled, netParts, correctionOf, whyNotFixed } from "./workOrderEdit.js";
 
@@ -796,6 +797,10 @@ function OrderPage({ w, who, roster = [], run, reload, onBack, onIssue, onScan, 
         </Block>
 
         <DvirOnOrder defectKey={w.key} Block={Block} />
+
+        {/* A part, its number, the damage — on any order that is not
+            cancelled, finished ones included, like parts and slips. */}
+        <OrderPhotos w={w} who={who} Block={Block} canAdd={can.parts} />
 
         {err && (
           <div style={{ color: C.pull, fontSize: 13, marginTop: 14 }}>{err}</div>

@@ -479,6 +479,20 @@ limits one address to 12 reads a minute. The photo bucket is private but, like e
 `tw_` table, readable with the public key — the same exposure the rest of the shop data
 already has.
 
+### Photos on a work order or a PM
+
+A mechanic can photograph a part, a part number off a tag, or the damage, and it
+stays with the job. **TAKE A PHOTO** on a work order's page (any order that is not
+cancelled, finished ones included) and in **Record a service** on the PM board; a
+service already in **PM → History** has **+ Photo** in its row. The photo is shrunk
+on the device to 1600px, stored in the `shop-photos` bucket, and recorded in
+`tw_photos` with an optional line saying what it is and who took it. A PM recorded
+for several services at once gets one row per service, sharing the one stored
+photo, so each service's history shows it. Photos taken in Record a service are
+stored only after the PM is saved: a photo that will not upload never costs the PM.
+Same footing as the slip photos — the bucket is not public, but the app's key can
+read it.
+
 ### Purchasing
 
 Vendors, ordering, receiving, requests and what went out. Two rules from the stock

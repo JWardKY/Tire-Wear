@@ -430,7 +430,7 @@ export async function recordServicesFromCard(
   { vehId, programIds, date, odo, engineHours, hours, note }, who
 ) {
   const ids = [...new Set((programIds || []).filter(Boolean))];
-  if (!vehId || !ids.length) return 0;
+  if (!vehId || !ids.length) return [];
 
   /* Left blank, the service still gets a mileage: Motive's for that day.
      Without one a mileage service can only ever come due by date, and
@@ -438,8 +438,9 @@ export async function recordServicesFromCard(
   const typed = odo === "" || odo == null ? null : Number(String(odo).replace(/,/g, ""));
   const motive = (await meterOn(vehId, date))?.odo ?? null;
   const odoNum = typed != null ? typed : motive;
-  check(
-    await supabase.from("tw_pm_completions").insert(ids.map((programId) => ({
+  /* The new records come back, so photos taken with the PM can be
+     attached to them. */
+  const made = await supabase.from("tw_pm_completions").insert(ids.map((programId) => ({
       vehicle_id: vehId,
       program_id: programId,
       done_date: date,
@@ -454,15 +455,15 @@ export async function recordServicesFromCard(
       done_by: who,
       note: [note, ids.length > 1 ? `one of ${ids.length} services done together` : null]
         .filter(Boolean).join(" · ") || null,
-    })))
-  );
+    }))).select("id");
+  check(made);
 
   /* Only a number somebody read off the dash goes into the log, and
      only when it says something Motive did not. Motive's own reading
      written back as a "manual" one — which is what "Use 383,425" puts in
      the box — would be a copy of a row the log already has. */
   if (typed != null && typed !== motive) await logOdometer(vehId, date, typed, who);
-  return ids.length;
+  return (made.data || []).map((r) => r.id);
 }
 
 export async function listCompletions(vehicleId, programId) {

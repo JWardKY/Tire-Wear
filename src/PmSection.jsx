@@ -4,6 +4,8 @@ import {
   todayISO, fmtDate, nf, toCSV, Modal, Btn, Field, SectionLabel, Card,
   inp, th, td, tdNum, linkBtn,
 } from "./ui.jsx";
+import * as photos from "./photoData.js";
+import { TakePhotoDialog, PhotoStrip } from "./ShopPhotos.jsx";
 import * as shop from "./shopData.js";
 import { saySo, sayOffline, tooBig } from "./dbError.js";
 import * as pmOdo from "./pmOdo.js";
@@ -148,7 +150,7 @@ export default function PmSection({ who, tab, onBusy }) {
             onNew={() => setEditingProgram({})}
             onEdit={(p) => setEditingProgram(p)} />
         ) : tab === "history" ? (
-          <History programs={programs} vehicles={vehicles} busy={busy}
+          <History programs={programs} vehicles={vehicles} busy={busy} who={who}
             onErr={setErr}
             onDelete={(r) => run(() => shop.deleteCompletion(r.id))} />
         ) : (
@@ -170,7 +172,19 @@ export default function PmSection({ who, tab, onBusy }) {
       {recording && (
         <RecordServiceDialog row={recording} programs={programs} vehicles={vehicles} busy={busy}
           onClose={() => setRecording(null)}
-          onSave={async (s) => { await run(() => shop.recordServicesFromCard(s, who)); setRecording(null); }} />
+          onSave={async (s, pics = []) => {
+            await run(async () => {
+              const ids = await shop.recordServicesFromCard(s, who);
+              /* After the PM is in, onto every service it recorded. A
+                 photo that will not upload costs the photo, never the PM. */
+              const unit = vehicles.find((v) => v.id === s.vehId)?.num || "";
+              for (const p of pics) {
+                await photos.addPhoto({ photo: p.photo, pmIds: ids, vehId: s.vehId, unit,
+                  caption: p.caption, who });
+              }
+            });
+            setRecording(null);
+          }} />
       )}
     </>
   );
@@ -361,8 +375,11 @@ function Board({ shown, main, q, setQ, busy, setRecording }) {
    The filters are a range, a truck and a service, because those are the
    three ways somebody arrives: "what did we do last month", "what has
    DT-885 had", "when did we last grease anything". */
-function History({ programs, vehicles, busy, onErr, onDelete }) {
+function History({ programs, vehicles, busy, onErr, onDelete, who }) {
   const [rows, setRows] = useState(null);
+  /* Photos per service record, and the record a photo is being taken for. */
+  const [pics, setPics] = useState(new Map());
+  const [shooting, setShooting] = useState(null);
   const [from, setFrom] = useState(() => {
     const d = new Date();
     d.setMonth(d.getMonth() - 3);
@@ -376,8 +393,11 @@ function History({ programs, vehicles, busy, onErr, onDelete }) {
 
   const load = useCallback(async () => {
     try {
-      setRows(await shop.pmHistory({ from, to, vehId, programId }));
+      const r = await shop.pmHistory({ from, to, vehId, programId });
+      setRows(r);
       onErr?.(null);
+      /* After the list, and allowed to fail: the history is the point. */
+      photos.photosForPms(r.map((x) => x.id)).then(setPics).catch(() => {});
     } catch (e) {
       onErr?.(sayOffline(e, "load")
         || `Could not load the service history — ${e.message || e}`);
@@ -474,7 +494,7 @@ function History({ programs, vehicles, busy, onErr, onDelete }) {
             <table style={{ width: "100%", borderCollapse: "collapse" }}>
               <thead><tr>
                 {["Date", "Truck", "Service", "Odometer", "Engine hrs",
-                  "Labour", "Done by", "Note", ""].map((h, i) => (
+                  "Labour", "Done by", "Note", "Photos", ""].map((h, i) => (
                   <th key={h + i} style={{ ...th, textAlign: i >= 3 && i <= 5 ? "right" : "left" }}>
                     {h}
                   </th>
@@ -506,6 +526,14 @@ function History({ programs, vehicles, busy, onErr, onDelete }) {
                     <td style={{ ...td, color: C.muted, fontSize: 12.5, maxWidth: 320 }}>
                       {r.note}
                     </td>
+                    <td style={{ ...td, minWidth: 120 }}>
+                      <PhotoStrip list={pics.get(r.id) || []} size={48} />
+                      <button disabled={busy} onClick={() => setShooting(r)}
+                        className="text-link" style={{ ...linkBtn, fontSize: 12.5,
+                          marginTop: (pics.get(r.id) || []).length ? 4 : 0 }}>
+                        + Photo
+                      </button>
+                    </td>
                     <td style={{ ...td, textAlign: "right" }}>
                       {/* Deleting one moves the baseline: the service reverts
                           to whatever was done before it, and the truck can
@@ -522,6 +550,18 @@ function History({ programs, vehicles, busy, onErr, onDelete }) {
             </table>
           </div>
         </div>
+      )}
+
+      {shooting && (
+        <TakePhotoDialog title={`Photo for ${shooting.program}`}
+          sub={`${shooting.truck} · ${fmtDate(shooting.date)}`}
+          onClose={() => setShooting(null)}
+          onSave={async ({ photo, caption }) => {
+            await photos.addPhoto({ photo, pmIds: [shooting.id], vehId: shooting.vehId,
+              unit: shooting.truck, caption, who });
+            setShooting(null);
+            load();
+          }} />
       )}
 
       {confirming && (
@@ -739,6 +779,9 @@ function ProgramDialog({ p, busy, onClose, onSave }) {
    service recorded without one can only ever come due by date. */
 function RecordServiceDialog({ row, programs, vehicles, busy, onClose, onSave }) {
   const preset = !!row?.vehId;
+  /* Photos taken with the PM, kept here until it is recorded. */
+  const [pics, setPics] = useState([]);
+  const [taking, setTaking] = useState(false);
   const [f, setF] = useState({
     vehId: row?.vehId || "",
     programIds: row?.programIds || [],
@@ -890,12 +933,33 @@ function RecordServiceDialog({ row, programs, vehicles, busy, onClose, onSave })
         older one you know about is how a unit that has never been logged gets on the board.
       </p>
 
+      <div style={{ marginTop: 12 }}>
+        <div style={{ fontSize: 12.5, color: C.muted, marginBottom: 6 }}>
+          Photos (optional) — a part, its part number, what was worn
+        </div>
+        <PhotoStrip list={pics.map((p) => ({ key: p.key, url: p.photo.url, caption: p.caption }))}
+          size={72} onRemove={(p) => setPics((xs) => xs.filter((x) => x.key !== p.key))} />
+        <div style={{ marginTop: pics.length ? 8 : 0 }}>
+          <Btn tone="ghost" disabled={busy} onClick={() => setTaking(true)}>
+            {pics.length ? "ADD ANOTHER PHOTO" : "ADD A PHOTO"}
+          </Btn>
+        </div>
+      </div>
+      {taking && (
+        <TakePhotoDialog title="Photo for this PM" sub={veh?.num || ""} saveLabel="ADD TO THE PM"
+          onClose={() => setTaking(false)}
+          onSave={async ({ photo, caption }) => {
+            setPics((xs) => [...xs, { key: `${Date.now()}-${xs.length}`, photo, caption }]);
+            setTaking(false);
+          }} />
+      )}
+
       <div className="flex justify-end mt-4" style={{ gap: 8 }}>
         <Btn tone="ghost" onClick={onClose}>Cancel</Btn>
         <Btn disabled={busy || !ok} onClick={() => onSave({
           vehId: f.vehId, programIds: f.programIds.filter((id) => mine.some((p) => p.id === id)),
           date: f.date, odo: f.odo, engineHours: f.engineHours, hours: f.hours, note: f.note,
-        })}>
+        }, pics)}>
           {picked.length > 1 ? `Record ${picked.length} services` : "Record service"}
         </Btn>
       </div>
