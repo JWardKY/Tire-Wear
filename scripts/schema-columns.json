@@ -669,6 +669,17 @@
       "vendor_name",
       "who",
       "work_order"
+    ],
+    "tw_photos": [
+      "caption",
+      "created_at",
+      "id",
+      "photo_path",
+      "pm_completion_id",
+      "unit_number",
+      "vehicle_id",
+      "who",
+      "work_order"
     ]
   }
 }

@@ -3221,3 +3221,42 @@ create policy "tw_dvir_photo_insert" on storage.objects for insert to anon
 -- group. The nightly sync refreshes this from Motive; the defect import,
 -- the DVIR photos and the Motive write-back only touch trucks marked true.
 alter table tw_vehicles add column if not exists motive_haul boolean;
+
+-- ── Photos a mechanic takes on a work order or a PM ──
+-- A part, a part number off a tag, the damage before and after. Each
+-- photo belongs to a work order (by its number) or to a PM service record,
+-- or both; the photo itself is in the shop-photos bucket. A PM recorded
+-- for several services at once gets one row per service, pointing at the
+-- same photo. Only adds things. Safe to run twice.
+create table if not exists tw_photos (
+  id               uuid primary key default gen_random_uuid(),
+  work_order       text,
+  pm_completion_id uuid references tw_pm_completions(id) on delete cascade,
+  vehicle_id       uuid references tw_vehicles(id) on delete set null,
+  unit_number      text,
+  caption          text,
+  photo_path       text not null,
+  who              text,
+  created_at       timestamptz not null default now(),
+  constraint tw_photos_has_a_home check (work_order is not null or pm_completion_id is not null)
+);
+create index if not exists tw_photos_wo_idx on tw_photos (work_order, created_at);
+create index if not exists tw_photos_pm_idx on tw_photos (pm_completion_id);
+alter table tw_photos enable row level security;
+drop policy if exists "tw_photos_anon_read" on tw_photos;
+create policy "tw_photos_anon_read" on tw_photos for select to anon using (true);
+drop policy if exists "tw_photos_anon_insert" on tw_photos;
+create policy "tw_photos_anon_insert" on tw_photos for insert to anon with check (true);
+drop policy if exists "tw_photos_anon_delete" on tw_photos;
+create policy "tw_photos_anon_delete" on tw_photos for delete to anon using (true);
+
+-- Same footing as the slips bucket: not public, readable with the app's key.
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('shop-photos', 'shop-photos', false, 5242880, array['image/jpeg','image/png','image/webp'])
+on conflict (id) do nothing;
+drop policy if exists "tw_shop_photo_read" on storage.objects;
+create policy "tw_shop_photo_read" on storage.objects for select to anon
+  using (bucket_id = 'shop-photos');
+drop policy if exists "tw_shop_photo_insert" on storage.objects;
+create policy "tw_shop_photo_insert" on storage.objects for insert to anon
+  with check (bucket_id = 'shop-photos');

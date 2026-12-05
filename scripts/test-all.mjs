@@ -85,6 +85,7 @@ const SUITES = [
   ["test-snowboard", "the Snow removal tab on the timecard — needs the app served"],
   ["test-slipboard", "scanning a slip onto a work order at iPad size — needs the app served"],
   ["test-dvirboard", "the driver's DVIR photo on the Defects board and the work order — needs the app served"],
+  ["test-photoboard", "a mechanic's photos on a work order and a PM — needs the app served"],
   ["test-woeditboard", "changing a work order and its parts from its own page — needs the app served"],
   ["test-vendorboard", "vendors with their salesman, and sending them an order — needs the app served"],
   ["test-tireedit", "correcting a tire already on a truck — needs the app served"],

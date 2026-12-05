@@ -152,9 +152,12 @@ export async function fakeRest(ctx, { rows, columns, rpc, after, onWrite } = {})
       writes.push({ method, table, body, filter: url.search });
       onWrite?.({ method, table, body, filter: url.search });
       rows[table] ||= [];
+      const made = [];
       if (method === "POST") {
         for (const r of Array.isArray(body) ? body : [body]) {
-          rows[table].push({ id: `fake-${rows[table].length + 1}`, ...r });
+          const row = { id: `fake-${rows[table].length + 1}`, ...r };
+          rows[table].push(row);
+          made.push(row);
         }
       } else if (method === "PATCH") {
         for (const r of rows[table]) if (matches(r)) Object.assign(r, body);
@@ -162,8 +165,11 @@ export async function fakeRest(ctx, { rows, columns, rpc, after, onWrite } = {})
         rows[table] = rows[table].filter((r) => !matches(r));
       }
       after?.(table, method);
+      /* insert(...).select() asks for the rows back, as PostgREST does
+         with Prefer: return=representation. */
+      const wantsRows = /return=representation/.test(req.headers()["prefer"] || "");
       return route.fulfill({ status: method === "DELETE" ? 204 : 201,
-        headers: OK, body: method === "DELETE" ? "" : "[]" });
+        headers: OK, body: method === "DELETE" ? "" : JSON.stringify(wantsRows ? made : []) });
     }
 
     let out = (rows[table] ?? []).filter(matches);
