@@ -29,7 +29,7 @@
 
 import { createClient } from "@supabase/supabase-js";
 import { findReport, partsStatus, checkAgainstMotive, confirmAgainstMotive,
-  putDefectStatuses, planResolve, pickPending, haulUnits } from "./motive.mjs";
+  putDefectStatuses, planResolve, pickPending, haulUnits, closableAfterSend } from "./motive.mjs";
 
 export const MAX_ATTEMPTS = 3;
 
@@ -253,5 +253,32 @@ export async function runResolve({ motiveKey, enabled, from = null, db }, { writ
     }
   }
 
-  return { dryRun: false, writebackEnabled: true, ...out, updated, failed, results };
+  /* Close here what Motive now holds as dealt with on every DVIR. */
+  let closed = 0;
+  const touched = [...new Set(pending.map((p) => p.defectId))];
+  for (let i = 0; i < touched.length; i += 100) {
+    const ids = touched.slice(i, i + 100);
+    const [{ data: ls, error: e1 }, { data: ds, error: e2 }] = await Promise.all([
+      db.from("tw_defect_dvirs").select("defect_id,sent_status").in("defect_id", ids),
+      db.from("tw_defects").select("id,state,unit_number,category,defect_key").in("id", ids),
+    ]);
+    if (e1 || e2) { console.warn("close check failed:", (e1 || e2).message); break; }
+    for (const d of closableAfterSend(ls || [], new Map((ds || []).map((x) => [x.id, x])))) {
+      const { error } = await db.from("tw_defects")
+        .update({ state: "closed", closed_at: now, updated_at: now })
+        .eq("id", d.id).eq("state", "repaired");
+      if (error) { console.warn("close failed:", error.message); continue; }
+      closed += 1;
+      const { error: logErr } = await db.from("tw_work_log").insert({
+        event_type: "defect_closed",
+        actor_name: "Motive write-back",
+        unit_number: d.unit_number,
+        summary: `${d.unit_number} — ${d.category || "defect"} closed: Motive shows it repaired on every DVIR`,
+        detail: { defect_key: d.defect_key, via: "write-back read-back" },
+      });
+      if (logErr) console.warn("work log write failed:", logErr.message);
+    }
+  }
+
+  return { dryRun: false, writebackEnabled: true, ...out, updated, failed, closed, results };
 }

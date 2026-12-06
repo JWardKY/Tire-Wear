@@ -16,7 +16,7 @@
      node scripts/test-writeback.mjs
 */
 import { whoRepaired, pickPending, planResolve as planResolve0, checkAgainstMotive, confirmAgainstMotive,
-  partsStatus } from "../netlify/functions/lib/motive.mjs";
+  partsStatus, closableAfterSend } from "../netlify/functions/lib/motive.mjs";
 import { runResolve, fromOf } from "../netlify/functions/lib/resolve.mjs";
 import { makeChecks, report } from "./_testkit.mjs";
 
@@ -108,6 +108,26 @@ const REPORT = (parts) => ({ id: 555, log_id: 900, inspected_parts: parts });
     "one that reads back repaired was");
 }
 
+console.log("\n── closing here once Motive has it ──");
+{
+  const D = new Map([
+    ["all", { id: "all", state: "repaired" }],
+    ["half", { id: "half", state: "repaired" }],
+    ["reopened", { id: "reopened", state: "open" }],
+    ["none", { id: "none", state: "repaired" }],
+  ]);
+  const L = [
+    { defect_id: "all", sent_status: "repaired" }, { defect_id: "all", sent_status: "no_repair_needed" },
+    { defect_id: "half", sent_status: "repaired" }, { defect_id: "half", sent_status: null },
+    { defect_id: "reopened", sent_status: "repaired" },
+  ];
+  const got = closableAfterSend(L, D).map((d) => d.id);
+  is(got.join(), "all", "only a repaired defect confirmed on every one of its DVIRs closes");
+  truthy(!got.includes("half"), "…one with a DVIR Motive has not confirmed stays waiting");
+  truthy(!got.includes("reopened"), "…one the shop put back on the queue does not close");
+  truthy(!got.includes("none"), "…and one with no DVIRs at all is not closed on no evidence");
+}
+
 /* ── end to end, against a fake database and a fake Motive ── */
 
 function fakeDb(tables) {
@@ -118,6 +138,7 @@ function fakeDb(tables) {
     lt(c, v) { this.filters.push((r) => (r[c] ?? 0) < v); return this; }
     neq(c, v) { this.filters.push((r) => r[c] !== v); return this; }
     eq(c, v) { this.filters.push((r) => r[c] === v); return this; }
+    in(c, vs) { this.filters.push((r) => vs.includes(r[c])); return this; }
     order() { return this; }
     limit() { return this; }
     update(patch) { this.op = "update"; this.patch = patch; return this; }
@@ -250,8 +271,19 @@ console.log("\n── a run ──");
   is(link(tables, "L4").attempts, 1, "…it counts an attempt");
   truthy(/still shows 4: open/.test(link(tables, "L4").last_error || ""), "…saying what Motive still shows");
   is(r.updated, 1, "one report updated");
-  is(tables.tw_work_log.length, 1, "the work log says so, once");
-  truthy(/1 marked repaired/.test(tables.tw_work_log[0]?.summary || ""), "…for the one repair that went");
+  const sentLog = tables.tw_work_log.filter((l) => l.event_type === "defect_resolved_in_motive");
+  is(sentLog.length, 1, "the work log says so, once");
+  truthy(/1 marked repaired/.test(sentLog[0]?.summary || ""), "…for the one repair that went");
+
+  const def = (id) => tables.tw_defects.find((d) => d.id === id);
+  is(def("d-new").state, "closed", "the repair Motive now shows on every DVIR closes here");
+  truthy(!!def("d-new").closed_at, "…with a time");
+  is(def("d-hand").state, "closed", "…as does the one already resolved by hand in Motive");
+  is(def("d-ignored").state, "repaired", "one Motive did not take stays waiting");
+  is(def("d-old").state, "repaired", "an old one never sent stays waiting");
+  is(r.closed, 2, "the run says two closed");
+  truthy(tables.tw_work_log.some((l) => l.event_type === "defect_closed" && /every DVIR/.test(l.summary)),
+    "…and the work log says why");
 
   const again = await runResolve({ motiveKey: "k", enabled: true, from: FROM, db }, { write: true });
   is(puts.filter((p) => p.id === 555).length, 1, "run again, the repair already sent is not sent again");

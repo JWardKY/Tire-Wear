@@ -873,6 +873,30 @@ export function confirmAgainstMotive(links, statusByPart) {
   return { ok, not };
 }
 
+/* Which repaired defects Motive now holds as dealt with on every DVIR
+   they were written up on, so they can close here.
+
+   The nightly sync closes a defect when it sees Motive close it, but it
+   only reads a fortnight of DVIRs; a repair sent for an older write-up
+   would sit on "waiting to be closed in Motive" for ever. Motive's own
+   read-back is the same evidence the sync would have used, so once
+   every link of a repaired defect is confirmed, it closes. A defect with
+   any link not yet confirmed stays open. */
+export function closableAfterSend(links = [], defectsById = new Map()) {
+  const byDefect = new Map();
+  for (const l of links) {
+    if (!byDefect.has(l.defect_id)) byDefect.set(l.defect_id, []);
+    byDefect.get(l.defect_id).push(l);
+  }
+  const out = [];
+  for (const [id, ls] of byDefect) {
+    const d = defectsById.get(id);
+    if (!d || d.state !== "repaired") continue;
+    if (ls.length && ls.every((l) => l.sent_status === "repaired" || l.sent_status === "no_repair_needed")) out.push(d);
+  }
+  return out;
+}
+
 /* Who a repair is credited to on the DVIR.
 
    The app records a repair under whoever was signed in, which is
