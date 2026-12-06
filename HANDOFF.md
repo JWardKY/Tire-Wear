@@ -1686,6 +1686,13 @@ date was moved back to 2026-08-01, so the backlog went out under the names the
 app holds. Nine of them were repeat write-ups whose DVIR link sat on the closed
 original; each link was moved to the defect whose own key it is.
 
+**Changing either setting needs a deploy.** Netlify bakes environment
+variables into a function when it is deployed, so a new `MOTIVE_WRITEBACK` or
+`MOTIVE_WRITEBACK_FROM` does nothing until the next deploy starts — one that was
+already building when the variable changed carries the old value. Change the
+variable first, then deploy (Deploys → Trigger deploy, or merge). Netlify's API
+also refuses to update this variable in place (422); delete it and add it again.
+
 **Closing here.** Once Motive reads back repaired on every DVIR a repaired
 defect was written up on, the defect closes here too and the work log says
 why. The nightly sync only reads a fortnight of DVIRs, so without this an older
