@@ -744,16 +744,28 @@ export function resolveBody(defectStatuses, { time } = {}) {
   return { ...(time ? { time } : {}), defect_statuses: defectStatuses };
 }
 
+/* The forms tried, in order, each only after Motive refused the one
+   before with a 400/422 — a refused request changed nothing, and the
+   read-back decides whether anything worked. Flat with an array is what
+   Motive's docs show; one entry as a bare object and the wrapped form
+   are the fallbacks. */
+export function resolveBodies(defectStatuses, { time } = {}) {
+  const t = time ? { time } : {};
+  const out = [{ shape: "flat", body: { ...t, defect_statuses: defectStatuses } }];
+  if (defectStatuses.length === 1) out.push({ shape: "flat-object", body: { ...t, defect_statuses: defectStatuses[0] } });
+  out.push({ shape: "wrapped", body: { inspection_report: { ...t, defect_statuses: defectStatuses } } });
+  return out;
+}
+
 export async function putDefectStatuses(key, reportId, defectStatuses, { time } = {}) {
-  const inner = resolveBody(defectStatuses, { time });
-  let r = await putJSON(`/v2/inspection_reports/${reportId}`, key, inner);
-  let shape = "flat";
-  if (!r.ok && (r.status === 400 || r.status === 422)) {
-    const wrapped = await putJSON(`/v2/inspection_reports/${reportId}`, key, { inspection_report: inner });
-    if (wrapped.ok) { r = wrapped; shape = "wrapped"; }
-    else r = { ...r, text: `${r.text} | wrapped retry: ${wrapped.status} ${wrapped.text}` };
+  const said = [];
+  for (const { shape, body } of resolveBodies(defectStatuses, { time })) {
+    const r = await putJSON(`/v2/inspection_reports/${reportId}`, key, body);
+    if (r.ok) return { ...r, shape };
+    said.push(`${shape}: ${r.status} ${r.text}`);
+    if (r.status !== 400 && r.status !== 422) return { ...r, shape, text: said.join(" | ") };
   }
-  return { ...r, shape };
+  return { ok: false, status: 400, shape: "none", text: said.join(" | ") };
 }
 
 /* Finding the id the update endpoint wants.
@@ -771,46 +783,51 @@ const shiftDay = (d, n) => new Date(Date.parse(`${d}T12:00:00Z`) + n * 86400000)
    is up to twenty pages of the whole company's inspections — fine for a
    repair now and then, but it once ate every six-second photo run for
    three runs on one defect it never found. */
-export async function findReport(key, { motiveVehicleId, date, logId }, { wide = true } = {}) {
-  if (!date || !logId) return null;
+export async function findReports(key, { motiveVehicleId, date, logId }, { wide = true } = {}) {
+  if (!date || !logId) return [];
 
-  const match = (d) => {
-    for (const w of d.inspection_reports || []) {
-      const r = w.inspection_report || w;
-      if (String(r.log_id) === String(logId)) return r;
-    }
-    return null;
-  };
+  /* Every report on that log, not the first: a driver's pre-trip and
+     post-trip on the same day share one log_id, and the defect is on
+     only one of them. Taking the first sent repairs to the wrong report. */
+  const matches = (d) => (d.inspection_reports || [])
+    .map((w) => w.inspection_report || w)
+    .filter((r) => String(r.log_id) === String(logId));
 
-  /* Narrowed to the one vehicle when we can. Whether Motive wants
-     vehicle_ids repeated or comma-joined is not something the docs here
-     could settle, so a filter that silently matches nothing falls
-     through to the unfiltered day rather than reporting "no such
-     report". Slower, and right either way. */
+  /* Narrowed to the one vehicle when we can, a day either side: the date
+     we hold and the date Motive files the report under can differ by one
+     across midnight. */
   if (motiveVehicleId) {
-    /* A day either side: the date we hold and the date Motive files the
-       report under can differ by one across midnight. Matched on log_id,
-       so the wider window cannot pick the wrong report. */
     const d = await motive("/v2/inspection_reports", key, {
       vehicle_ids: [motiveVehicleId],
       start_date: shiftDay(date, -1), end_date: shiftDay(date, 1), status: "all",
       per_page: 100, page_no: 1,
     });
-    const hit = match(d);
-    if (hit) return hit;
+    const hit = matches(d);
+    if (hit.length) return hit;
   }
-  if (!wide) return null;
+  if (!wide) return [];
 
+  const found = [];
   for (let page = 1; page <= 20; page++) {
     const d = await motive("/v2/inspection_reports", key, {
       start_date: date, end_date: date, status: "all",
       per_page: 100, page_no: page,
     });
-    const hit = match(d);
-    if (hit) return hit;
-    if ((d.inspection_reports || []).length < 100) return null;
+    found.push(...matches(d));
+    if ((d.inspection_reports || []).length < 100) break;
   }
-  return null;
+  return found;
+}
+
+/* The one report that holds this part, when a part is given; otherwise
+   the first on the log. */
+export async function findReport(key, where, opts = {}) {
+  const reports = await findReports(key, where, opts);
+  if (where.partId != null) {
+    return reports.find((r) => (r.inspected_parts || []).some((p) => String(p.id) === String(where.partId)))
+      || null;
+  }
+  return reports[0] || null;
 }
 
 export async function findReportId(key, where) {
@@ -820,13 +837,17 @@ export async function findReportId(key, where) {
 
 /* Each inspected part on a report, by its id: what Motive says about it
    now, and who signed it off there if anybody did. */
-export function partsStatus(report) {
+export function partsStatus(reports) {
   const m = new Map();
-  for (const part of (report && report.inspected_parts) || []) {
-    m.set(String(part.id), {
-      status: String(part.status || "").toLowerCase(),
-      mechanicName: (part.mechanic_details && part.mechanic_details.mechanic_name) || null,
-    });
+  for (const report of [].concat(reports || []).filter(Boolean)) {
+    for (const part of report.inspected_parts || []) {
+      m.set(String(part.id), {
+        status: String(part.status || "").toLowerCase(),
+        mechanicName: (part.mechanic_details && part.mechanic_details.mechanic_name) || null,
+        reportId: report.id ?? null,
+        time: report.time || null,
+      });
+    }
   }
   return m;
 }
@@ -931,7 +952,8 @@ export function whoRepaired(repairedBy, roster = []) {
    the failure mode of getting it subtly wrong is sending the wrong
    defect to a federal record. Two small reads and a join in memory is
    the same answer, provably. */
-export function pickPending(links, defectsById, { maxAttempts = 3, from = null } = {}) {
+export function pickPending(links, defectsById, { maxAttempts = 3, from = null,
+                                                  now = Date.now(), quietMs = 0 } = {}) {
   const out = [];
   /* Repairs recorded before the write-back was switched on stay out of
      it: they were never meant to be certified to Motive in a batch, and
@@ -941,6 +963,10 @@ export function pickPending(links, defectsById, { maxAttempts = 3, from = null }
   let heldBack = 0;
   for (const l of links) {
     if ((l.attempts || 0) >= maxAttempts) continue;
+    /* Tried a moment ago: leave it. Netlify starts a long scheduled run
+       again when it stops waiting for it, and without this one night's
+       run spent all three attempts on every link at once. */
+    if (quietMs && l.last_tried_at && now - Date.parse(l.last_tried_at) < quietMs) continue;
     const d = defectsById.get(l.defect_id);
     if (!d || d.source !== "motive") continue;
 
@@ -1041,7 +1067,10 @@ export function planResolve(pending, { mechanics = new Map(), roster = null, lim
            name, which would credit the wrong person. */
         const id = p.want === "repaired" ? p.repairedById : (whoRepaired(who, people) || {}).motiveId;
         groups.set(gk, {
-          ...(id ? { mechanic_id: id } : {}),
+          /* Motive's name for the mechanic's user id is resolver_id; it
+             answered "defect_statuses is invalid" to every entry sent
+             as mechanic_id. */
+          ...(id ? { resolver_id: id } : {}),
           mechanic_name: who,
           mechanic_note: note,
           mechanic_signed_at: signedAt,

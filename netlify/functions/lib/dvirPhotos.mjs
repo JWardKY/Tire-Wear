@@ -128,6 +128,9 @@ export async function runPhotos({ motiveKey, db }, { budgetMs = 20000, limit = 4
         const report = await findReport(motiveKey, {
           motiveVehicleId: motiveIds.get(t.unit_number || defect.unit_number) || null,
           date: String(t.reported_on || "").slice(0, 10), logId: t.log_id,
+          /* The report that holds this part: a pre-trip and a post-trip
+             share a log, and only one has the defect on it. */
+          partId: t.part_id,
         }, { wide: false });
         const here = fromReport(report, t.part_id);
         if (!here) continue;

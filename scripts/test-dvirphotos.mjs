@@ -115,7 +115,11 @@ function world() {
     const truck = u.searchParams.getAll("vehicle_ids");
     if (!truck.length) motiveDays.push(from);
     const hit = REPORT.date >= from && REPORT.date <= to && (!truck.length || truck.includes("6872410"));
-    const reps = hit ? [{ inspection_report: JSON.parse(JSON.stringify(REPORT)) }] : [];
+    /* The pre-trip on the same log comes back first; the defects are on
+       the post-trip. */
+    const reps = hit ? [{ inspection_report: { ...JSON.parse(JSON.stringify(REPORT)), id: 1, time: "x",
+      inspection_type: "pre_trip", odometer: 3600, inspected_parts: [{ id: 5, status: "good" }] } },
+      { inspection_report: JSON.parse(JSON.stringify(REPORT)) }] : [];
     return new Response(JSON.stringify({ inspection_reports: reps }), { status: 200 });
   };
   return { tables, stored, updates, db, calls, motiveDays };
@@ -131,7 +135,7 @@ console.log("\n── a run ──");
   truthy(w.stored.has("dvir-photos/DT-1/900-11.jpg"), "…in the dvir-photos bucket, as the photo itself");
   is(flat.driver, "Pat Testdriver", "the driver is filled in");
   is(flat.odometer, 3696, "…the odometer");
-  is(flat.inspection_type, "post_trip", "…and post-trip");
+  is(flat.inspection_type, "post_trip", "…and post-trip — from the report the defect is on, not the pre-trip on the same log");
   truthy(!!flat.photo_checked_at, "…and it is marked checked");
   const nopic = row(w.tables, "nopic");
   truthy(!!nopic.photo_checked_at && !nopic.photo_path, "a defect with no photo is marked checked, with no photo");

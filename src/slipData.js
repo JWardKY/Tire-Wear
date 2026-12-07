@@ -34,6 +34,78 @@ export async function shrinkPhoto(file) {
   return { blob, base64, mediaType: "image/jpeg", url: URL.createObjectURL(blob) };
 }
 
+/* ── A PDF invoice ──────────────────────────────────────────────
+   A vendor's emailed invoice, dropped in. The reader takes pictures, so
+   the PDF is drawn on this device into one picture: up to the first
+   three pages, one under another, 1400px wide — wide enough to read a
+   part number, small enough to upload. The PDF itself is kept as the
+   slip's file, so the order's slip list opens the real invoice.
+
+   pdf.js is loaded only when a PDF is actually dropped, so the app does
+   not carry it for everybody who never does. */
+export const PDF_PAGES = 3;
+const PDF_WIDTH = 1400;
+const MAX_TALL = 4200;
+
+export const isPdf = (file) => !!file && (file.type === "application/pdf" || /\.pdf$/i.test(file.name || ""));
+
+export async function pdfToPhoto(file) {
+  let pdfjs;
+  try {
+    pdfjs = await import("pdfjs-dist");
+    const worker = (await import("pdfjs-dist/build/pdf.worker.min.mjs?url")).default;
+    pdfjs.GlobalWorkerOptions.workerSrc = worker;
+  } catch {
+    throw new Error("The PDF reader did not load. Check the connection and try again.");
+  }
+  let doc;
+  try {
+    doc = await pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
+  } catch {
+    throw new Error("That PDF could not be opened. If it is password-protected, print it to a new PDF first.");
+  }
+  const pages = Math.min(doc.numPages, PDF_PAGES);
+  const canvases = [];
+  for (let i = 1; i <= pages; i++) {
+    const page = await doc.getPage(i);
+    const base = page.getViewport({ scale: 1 });
+    const viewport = page.getViewport({ scale: PDF_WIDTH / base.width });
+    const c = document.createElement("canvas");
+    c.width = Math.round(viewport.width); c.height = Math.round(viewport.height);
+    const g = c.getContext("2d");
+    g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height);
+    await page.render({ canvasContext: g, viewport }).promise;
+    canvases.push(c);
+  }
+  const total = canvases.reduce((a, c) => a + c.height, 0);
+  const scale = Math.min(1, MAX_TALL / total);
+  const out = document.createElement("canvas");
+  out.width = Math.round(PDF_WIDTH * scale); out.height = Math.round(total * scale);
+  const g = out.getContext("2d");
+  g.fillStyle = "#fff"; g.fillRect(0, 0, out.width, out.height);
+  let y = 0;
+  for (const c of canvases) {
+    g.drawImage(c, 0, y, out.width, Math.round(c.height * scale));
+    y += Math.round(c.height * scale);
+  }
+  const blob = await new Promise((res) => out.toBlob(res, "image/jpeg", 0.85));
+  if (!blob) throw new Error("The PDF could not be prepared. Try again.");
+  const base64 = await new Promise((res, rej) => {
+    const r = new FileReader();
+    r.onload = () => res(String(r.result).split(",")[1]);
+    r.onerror = () => rej(new Error("The PDF could not be prepared. Try again."));
+    r.readAsDataURL(blob);
+  });
+  return { blob, base64, mediaType: "image/jpeg", url: URL.createObjectURL(blob),
+    original: { blob: file, type: "application/pdf", ext: "pdf", name: file.name || "invoice.pdf" },
+    pages: doc.numPages };
+}
+
+/* A photo or a PDF, whichever it is. */
+export async function prepareFile(file) {
+  return isPdf(file) ? pdfToPhoto(file) : shrinkPhoto(file);
+}
+
 /* Asks the server to read it. Never writes anything. */
 export async function readPhoto(wo, photo) {
   let res;
@@ -67,12 +139,19 @@ export function newSlipId() {
 
 const safe = (s) => String(s || "").replace(/[^A-Za-z0-9-]+/g, "_").slice(0, 40);
 
-export async function uploadPhoto(wo, blob) {
-  const path = `${safe(wo)}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.jpg`;
+export async function uploadPhoto(wo, blob, { type = "image/jpeg", ext = "jpg" } = {}) {
+  const path = `${safe(wo)}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
   const { error } = await supabase.storage.from("slips")
-    .upload(path, blob, { contentType: "image/jpeg", upsert: false });
+    .upload(path, blob, { contentType: type, upsert: false });
   if (error) throw error;
   return path;
+}
+
+/* What the slip keeps: the PDF itself when it came as one, else the photo. */
+export async function storeSlipFile(wo, photo) {
+  return photo.original
+    ? uploadPhoto(wo, photo.original.blob, { type: photo.original.type, ext: photo.original.ext })
+    : uploadPhoto(wo, photo.blob);
 }
 
 /* One statement in the database: new parts, receipts, issues and the

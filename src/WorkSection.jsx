@@ -71,8 +71,10 @@ function Orders({ who, run, setErr, focusWo, onClearFocus }) {
   const [closing, setClosing] = useState(null);
   const [creating, setCreating] = useState(false);
   const [issuing, setIssuing] = useState(null);
-  /* The order a slip is being photographed onto. */
+  /* The order a slip is being photographed onto, and a file dropped on
+     the order's page to scan straight away. */
   const [scanning, setScanning] = useState(null);
+  const [scanFile, setScanFile] = useState(null);
   /* The order-page dialogs: edit, hold, cancel, reopen. */
   const [editing, setEditing] = useState(null);
   const [holding, setHolding] = useState(null);
@@ -160,12 +162,13 @@ function Orders({ who, run, setErr, focusWo, onClearFocus }) {
       )}
 
       {scanning && (
-        <SlipScanDialog w={scanning} who={who}
-          onClose={() => setScanning(null)}
+        <SlipScanDialog w={scanning} who={who} initialFile={scanFile}
+          onClose={() => { setScanning(null); setScanFile(null); }}
           onDone={() => {
             setOpen(scanning.id);
             setLinesNonce((n) => n + 1);
             setScanning(null);
+            setScanFile(null);
           }} />
       )}
 
@@ -239,6 +242,7 @@ function Orders({ who, run, setErr, focusWo, onClearFocus }) {
           onBack={() => setOpen(null)}
           onIssue={() => setIssuing(reading)}
           onScan={() => setScanning(reading)}
+          onDropFile={(file) => { setScanFile(file); setScanning(reading); }}
           onClose={() => setClosing(reading)}
           onEdit={() => setEditing(reading)}
           onHold={() => setHolding(reading)}
@@ -667,7 +671,7 @@ function IssuePartsDialog({ w, who, onClose, onDone }) {
 
    The arithmetic and the wording are in workOrderPage.js, so what this
    says about a job can be checked without a browser. */
-function OrderPage({ w, who, roster = [], run, reload, onBack, onIssue, onScan, onClose, onEdit,
+function OrderPage({ w, who, roster = [], run, reload, onBack, onIssue, onScan, onDropFile, onClose, onEdit,
                     onHold, onUnhold, onCancel, onReopen, onFixPart }) {
   const can = actionsFor(w);
   const [lines, setLines] = useState(null);
@@ -703,8 +707,37 @@ function OrderPage({ w, who, roster = [], run, reload, onBack, onIssue, onScan, 
     </div>
   );
 
+  /* An invoice PDF (or a photo of a slip) dragged out of an email and
+     dropped anywhere on the order opens Scan a slip with it. Only where
+     parts can go on the order. */
+  const [dropping, setDropping] = useState(false);
+  const canDrop = can.parts && !!onDropFile;
+  const dropProps = canDrop ? {
+    onDragOver: (e) => {
+      if (![...(e.dataTransfer?.types || [])].includes("Files")) return;
+      e.preventDefault();
+      if (!dropping) setDropping(true);
+    },
+    onDragLeave: (e) => { if (!e.currentTarget.contains(e.relatedTarget)) setDropping(false); },
+    onDrop: (e) => {
+      const file = e.dataTransfer?.files?.[0];
+      setDropping(false);
+      if (!file) return;
+      e.preventDefault();
+      onDropFile(file);
+    },
+  } : {};
+
   return (
-    <div>
+    <div {...dropProps} style={{ position: "relative" }}>
+      {dropping && (
+        <div className="no-print" style={{ position: "absolute", inset: 0, zIndex: 5, borderRadius: 8,
+          border: `3px dashed ${C.green700}`, background: "rgba(238,245,240,0.92)",
+          display: "flex", alignItems: "center", justifyContent: "center", pointerEvents: "none",
+          fontFamily: FD, fontSize: 22, fontWeight: 700, color: C.green700, textAlign: "center", padding: 20 }}>
+          Drop the invoice to scan it onto {w.wo}
+        </div>
+      )}
       <div className="flex flex-wrap items-center justify-between no-print"
         style={{ gap: 8, marginBottom: 12 }}>
         <Btn tone="ghost" onClick={onBack}>&larr; ALL WORK ORDERS</Btn>

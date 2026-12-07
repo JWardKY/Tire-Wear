@@ -420,6 +420,14 @@ whole slip in one statement: new parts, receipts, issues and the `tw_slips` reco
 together or not at all. The photo goes to a private Storage bucket, `slips`, first, and
 the order's page lists its slips with a link to the photo (a ten-minute signed link).
 
+**A PDF invoice works the same way.** A vendor's emailed invoice can be dragged
+out of the email and dropped anywhere on a work order's page (or into Scan a slip,
+or picked with CHOOSE A FILE). The reader takes pictures, so the device draws the
+PDF — up to its first three pages, one under another, 1400px wide — into one
+picture and sends that; the PDF itself is what the slip keeps, so the order's slip
+list opens the real invoice. pdf.js (`pdfjs-dist`) loads only when a PDF is
+dropped. The `slips` bucket takes `application/pdf`, up to 10 MB.
+
 **Pressing ADD twice books it once.** The scan makes the slip's id when it opens and
 sends it with ADD. `tw_apply_slip` writes the slip row first, under that id, and if it is
 already there — the reply was lost on shop Wi-Fi and ADD was pressed again — it answers

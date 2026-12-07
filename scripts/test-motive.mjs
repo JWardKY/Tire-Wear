@@ -786,7 +786,8 @@ const pend = (over = {}) => ({
   is(c.defect_statuses.length, 1, "one defect_statuses entry");
   const st = c.defect_statuses[0];
   is(st.status, "repaired", "sent as repaired");
-  is(st.mechanic_id, 16956760, "with the mechanic's Motive id when we have one");
+  is(st.resolver_id, 16956760, "with the mechanic's Motive id, as resolver_id, when we have one");
+  truthy(!("mechanic_id" in st), "…never as mechanic_id, which Motive refuses");
   is(st.mechanic_name, "Alex Oswald", "and always their name");
   is(st.mechanic_note, "Recharged the system", "carrying what they wrote");
   is(st.resolved_defects.length, 1, "against one inspected part");
@@ -821,7 +822,7 @@ const pend = (over = {}) => ({
   is(p.calls[0].defect_statuses.length, 2, "but a defect_statuses entry each");
   const alex = p.calls[0].defect_statuses.find((x) => x.mechanic_name === "Alex Oswald");
   is(alex.resolved_defects.length, 2, "the two he fixed are grouped together");
-  truthy(!("mechanic_id" in alex),
+  truthy(!("resolver_id" in alex),
          "and no Motive id is invented for a mechanic nobody has mapped");
 }
 

@@ -16,6 +16,7 @@
 */
 import { chromium, devices } from "playwright-core";
 import { fakeRest, CHROME } from "./_fakerest.mjs";
+import { jsPDF } from "jspdf";
 
 const URL_ = process.env.APP_URL || "http://localhost:4173/";
 let bad = 0;
@@ -229,6 +230,37 @@ ok("on this order and truck", p?.work_order === "WO-26-0199" && p?.vehicle_id ==
 ok("with the vendor and invoice number", p?.vendor_id === "v1" && p?.doc_number === "4471-221");
 ok("and the photo's path", /^WO-26-0199\//.test(p?.photo_path || ""), p?.photo_path);
 ok("the dialog closed", (await btn("TAKE A PHOTO").count()) === 0 && !/Check the slip/.test(await body()));
+console.log("\n── a PDF invoice dropped on the order ──");
+/* A real two-page PDF, as a vendor would email it. */
+const pdf = new jsPDF();
+pdf.setFontSize(22); pdf.text("NAPA AUTO PARTS — INVOICE 4471-221", 15, 25);
+pdf.setFontSize(14); pdf.text("LF-3000  Lube filter  2 @ 18.99", 15, 45);
+pdf.addPage(); pdf.text("Page two: terms", 15, 25);
+const pdfBytes = Array.from(new Uint8Array(pdf.output("arraybuffer")));
+await page.evaluate((bytes) => {
+  const dt = new DataTransfer();
+  dt.items.add(new File([new Uint8Array(bytes)], "NAPA-4471-221.pdf", { type: "application/pdf" }));
+  const target = [...document.querySelectorAll("button")].find((b) => b.textContent.includes("ALL WORK ORDERS"));
+  for (const type of ["dragenter", "dragover", "drop"]) {
+    target.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: dt }));
+  }
+}, pdfBytes);
+await page.waitForTimeout(4000);
+ok("dropping it on the order opens Scan a slip and reads it", reads.length === 2 && reads[1].wo === "WO-26-0199",
+  `${reads.length} reads`);
+ok("…drawn into a picture the reader can take", reads[1]?.mediaType === "image/jpeg" && reads[1]?.image?.length > 1000,
+  `${reads[1]?.mediaType} ${reads[1]?.image?.length}`);
+t = await body();
+ok("the lines come up to check, as with a photo", /LF-3000/.test(t) && /Check the slip/.test(t));
+ok("the file picker takes PDFs", /application\/pdf/.test(
+  await page.locator('input[aria-label="Choose a file"]').first().getAttribute("accept").catch(() => "") || ""));
+const add2 = page.getByRole("button", { name: /^ADD \d+ TO WO-26-0199$/ });
+await add2.click();
+await page.waitForTimeout(1500);
+const p2 = writes.filter((w) => w.rpc === "tw_apply_slip").at(-1)?.body?.p;
+ok("the PDF itself is what is stored", uploads.length === 2 && /\/slips\/WO-26-0199\/.+\.pdf$/.test(uploads[1]), uploads[1]);
+ok("…and the slip points at the PDF", /^WO-26-0199\/.+\.pdf$/.test(p2?.photo_path || ""), p2?.photo_path);
+
 ok("no crashes", crashes.length === 0, crashes.join(" | "));
 
 await browser.close();

@@ -3260,3 +3260,13 @@ create policy "tw_shop_photo_read" on storage.objects for select to anon
 drop policy if exists "tw_shop_photo_insert" on storage.objects;
 create policy "tw_shop_photo_insert" on storage.objects for insert to anon
   with check (bucket_id = 'shop-photos');
+
+-- When a DVIR link was last sent to Motive. A link tried in the last half
+-- hour is left alone, so a scheduled run that Netlify starts again while
+-- the first copy is still going cannot spend all three attempts at once.
+alter table tw_defect_dvirs add column if not exists last_tried_at timestamptz;
+
+-- A vendor's emailed PDF invoice is kept as the slip's file, so the slips
+-- bucket takes PDFs too (the reader sees a picture drawn from it).
+update storage.buckets set allowed_mime_types = array['image/jpeg','image/png','image/webp','application/pdf'],
+  file_size_limit = 10485760 where id = 'slips';

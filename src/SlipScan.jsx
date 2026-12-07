@@ -26,7 +26,7 @@ const BADGE = {
 
 const money = (v) => (v == null || v === "" ? "—" : `$${nf(Number(v), 2)}`);
 
-export default function SlipScanDialog({ w, who, onClose, onDone }) {
+export default function SlipScanDialog({ w, who, onClose, onDone, initialFile = null }) {
   const [step, setStep] = useState("photo");
   const [photo, setPhoto] = useState(null);
   const [slip, setSlip] = useState(null);
@@ -38,6 +38,8 @@ export default function SlipScanDialog({ w, who, onClose, onDone }) {
   const [shop, setShop] = useState("");
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
+  /* A file being dragged over the window. */
+  const [dragging, setDragging] = useState(false);
   const camera = useRef(null);
   const library = useRef(null);
   /* One id for this slip, however many times ADD is pressed: if the
@@ -59,19 +61,47 @@ export default function SlipScanDialog({ w, who, onClose, onDone }) {
 
   const shops = useMemo(() => slips.shopsOf(catalog || []), [catalog]);
 
-  const pick = async (e) => {
-    const file = e.target.files?.[0];
-    e.target.value = "";
+  /* A photo or a PDF, from the camera, the file picker, or dropped. */
+  const take = async (file) => {
     if (!file) return;
+    if (!/^image\//.test(file.type || "") && !slips.isPdf(file)) {
+      setErr("That is not a photo or a PDF. Drop the invoice PDF, or a picture of the slip.");
+      return;
+    }
     setErr(""); setBusy(true);
     try {
-      const p = await slips.shrinkPhoto(file);
+      const p = await slips.prepareFile(file);
       setPhoto(p);
       await read(p);
     } catch (x) {
       setErr(x.message || String(x));
     } finally { setBusy(false); }
   };
+  const pick = (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    take(file);
+  };
+  const drop = (e) => {
+    e.preventDefault();
+    setDragging(false);
+    if (busy) return;
+    take(e.dataTransfer?.files?.[0]);
+  };
+  const dragProps = {
+    onDragOver: (e) => { e.preventDefault(); if (!dragging) setDragging(true); },
+    onDragLeave: (e) => { if (!e.currentTarget.contains(e.relatedTarget)) setDragging(false); },
+    onDrop: drop,
+  };
+
+  /* A file dropped on the order's page opens this with it, once the
+     catalog is in so the lines are matched against it. */
+  const started = useRef(false);
+  useEffect(() => {
+    if (!initialFile || started.current || catalog === null) return;
+    started.current = true;
+    take(initialFile);
+  }, [initialFile, catalog]);   // eslint-disable-line
 
   const read = async (p = photo) => {
     setErr(""); setStep("reading");
@@ -119,7 +149,8 @@ export default function SlipScanDialog({ w, who, onClose, onDone }) {
     setErr(""); setBusy(true);
     try {
       if (stored.current.blob !== photo.blob) {
-        stored.current = { blob: photo.blob, path: await slips.uploadPhoto(w.wo, photo.blob) };
+        /* The PDF itself when it came as one: the list opens the real invoice. */
+        stored.current = { blob: photo.blob, path: await slips.storeSlipFile(w.wo, photo) };
       }
       const payload = toApply(plan, {
         id: slipId.current, wo: w.wo, vehId: w.vehId, vendor, slip, shop, source,
@@ -143,8 +174,8 @@ export default function SlipScanDialog({ w, who, onClose, onDone }) {
     <>
       <input ref={camera} type="file" accept="image/*" capture="environment"
         onChange={pick} style={{ display: "none" }} />
-      <input ref={library} type="file" accept="image/*"
-        onChange={pick} style={{ display: "none" }} />
+      <input ref={library} type="file" accept="image/*,application/pdf,.pdf"
+        aria-label="Choose a file" onChange={pick} style={{ display: "none" }} />
     </>
   );
 
@@ -169,10 +200,10 @@ export default function SlipScanDialog({ w, who, onClose, onDone }) {
           <>
             <p style={{ fontSize: 13.5, color: C.ink, lineHeight: 1.6, marginTop: 0 }}>
               Lay the invoice or packing slip flat, in good light, and get the whole
-              page in the picture. You will check every line before anything goes on
-              the order.
+              page in the picture — or use the PDF a vendor emailed. You will check every
+              line before anything goes on the order.
             </p>
-            <div style={{ display: "grid", gap: 10 }}>
+            <div style={{ display: "grid", gap: 10 }} {...dragProps}>
               <button onClick={() => camera.current?.click()} disabled={busy}
                 style={{ padding: "18px 12px", borderRadius: 8, border: "none", cursor: "pointer",
                   background: C.green700, color: "#fff", fontFamily: FD, fontSize: 19,
@@ -180,8 +211,14 @@ export default function SlipScanDialog({ w, who, onClose, onDone }) {
                 {busy ? "PREPARING THE PHOTO…" : "TAKE A PHOTO"}
               </button>
               <Btn tone="ghost" disabled={busy} onClick={() => library.current?.click()}>
-                USE A PHOTO ALREADY TAKEN
+                CHOOSE A FILE — PHOTO OR PDF
               </Btn>
+              {/* On a computer: drag the invoice PDF out of the email and drop it here. */}
+              <div data-testid="slip-drop" style={{ border: `2px dashed ${dragging ? C.green700 : C.line}`,
+                background: dragging ? "#eef5f0" : "transparent", borderRadius: 8, padding: "16px 12px",
+                textAlign: "center", fontSize: 13, color: dragging ? C.green700 : C.muted }}>
+                {dragging ? "Drop it to read it" : "Or drag a PDF invoice or a photo here"}
+              </div>
               {photo && (
                 <Btn tone="ghost" disabled={busy} onClick={() => read()}>READ THE SAME PHOTO AGAIN</Btn>
               )}
@@ -458,7 +495,7 @@ export function SlipsOnOrder({ wo, nonce }) {
             {s.total != null ? ` · slip total ${money(s.total)}` : ""}{s.who ? ` · ${s.who}` : ""}</span>
           {s.photoPath && (
             <button className="no-print" style={{ ...linkBtn, fontSize: 13 }}
-              onClick={() => open(s.photoPath)}>Photo</button>
+              onClick={() => open(s.photoPath)}>{/\.pdf$/i.test(s.photoPath) ? "PDF" : "Photo"}</button>
           )}
         </div>
       ))}
