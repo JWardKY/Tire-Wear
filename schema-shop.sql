@@ -3260,3 +3260,8 @@ create policy "tw_shop_photo_read" on storage.objects for select to anon
 drop policy if exists "tw_shop_photo_insert" on storage.objects;
 create policy "tw_shop_photo_insert" on storage.objects for insert to anon
   with check (bucket_id = 'shop-photos');
+
+-- When a DVIR link was last sent to Motive. A link tried in the last half
+-- hour is left alone, so a scheduled run that Netlify starts again while
+-- the first copy is still going cannot spend all three attempts at once.
+alter table tw_defect_dvirs add column if not exists last_tried_at timestamptz;

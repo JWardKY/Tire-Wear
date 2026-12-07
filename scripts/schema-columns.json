@@ -54,6 +54,7 @@
       "defect_id",
       "id",
       "last_error",
+      "last_tried_at",
       "log_id",
       "part_id",
       "report_id",

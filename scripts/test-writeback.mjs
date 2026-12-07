@@ -48,7 +48,7 @@ const pend = (over = {}) => ({
   const p = planResolve([pend({ repairedBy: "alex_testmech@theallen.com" })], { roster: ROSTER });
   const st = p.calls[0]?.defect_statuses[0];
   is(st?.mechanic_name, "Alex Testmech", "the DVIR gets the name, not the email");
-  is(st?.mechanic_id, 111, "…and that mechanic's Motive id");
+  is(st?.resolver_id, 111, "…and that mechanic's Motive id, as resolver_id");
   is(p.calls[0]?.links[0]?.by, "Alex Testmech", "…and the name is what is kept as having signed it");
   const q = planResolve([pend({ repairedBy: "stranger@theallen.com" })], { roster: ROSTER });
   is(q.calls.length, 0, "an email that matches nobody is not sent");
@@ -85,6 +85,16 @@ console.log("\n── only repairs after the switch ──");
   is(pickPending(L, D).length, 4, "without a date the picking is as it always was");
   is(fromOf("garbage"), null, "a date that is not a date is no date");
   is(fromOf("2026-12-05T00:00:00Z"), FROM, "a real one is kept");
+}
+
+{
+  const D = new Map([["d", { id: "d", source: "motive", state: "repaired", repaired_at: "2026-12-05T08:00:00Z" }]]);
+  const NOW = Date.parse("2026-12-06T05:10:00Z");
+  const fresh = [{ id: "a", defect_id: "d", sent_status: null, attempts: 1, last_tried_at: "2026-12-06T05:00:30Z" }];
+  const stale = [{ id: "a", defect_id: "d", sent_status: null, attempts: 1, last_tried_at: "2026-12-06T04:00:00Z" }];
+  is(pickPending(fresh, D, { now: NOW, quietMs: 30 * 60000 }).length, 0,
+    "a link tried ten minutes ago is left for the next run — a re-started run cannot burn its attempts");
+  is(pickPending(stale, D, { now: NOW, quietMs: 30 * 60000 }).length, 1, "…one tried an hour ago goes again");
 }
 
 console.log("\n── what Motive already holds ──");
@@ -179,6 +189,13 @@ function fakeMotive(reports, { ignorePuts = new Set() } = {}) {
         (body.defect_statuses || []).some((st) => !st.mechanic_signed_at)
           && "defect_statuses[mechanic_signed_at] is missing"].filter(Boolean);
       if (missing.length) return json({ error_message: missing.join(", ") }, 400);
+      /* And what it answered on 12/06 to an entry carrying mechanic_id. */
+      const KEYS = new Set(["status", "mechanic_note", "resolver_id", "mechanic_name", "mechanic_signed_at",
+        "resolved_defects", "external_resolver_id"]);
+      if (!Array.isArray(body.defect_statuses)
+          || body.defect_statuses.some((st) => Object.keys(st).some((k) => !KEYS.has(k)))) {
+        return json({ error_message: "defect_statuses is invalid" }, 400);
+      }
       if (!ignorePuts.has(id)) {
         for (const st of body.defect_statuses) {
           for (const pid of st.resolved_defects) {
@@ -220,6 +237,10 @@ function world() {
     tw_work_log: [],
   };
   const reports = [
+    /* The post-trip on the same log, listed first: the defects are not on it. */
+    { id: 554, log_id: 900, date: "2026-12-01", time: "2026-12-01T22:40:00Z", inspected_parts: [
+      { id: 98, status: "good" }, { id: 99, status: "good" },
+    ] },
     { id: 555, log_id: 900, date: "2026-12-01", time: "2026-12-01T11:02:00Z", inspected_parts: [
       { id: 1, status: "open" },
       { id: 2, status: "repaired", mechanic_details: { mechanic_name: "Real Mechanic" } },
@@ -250,6 +271,8 @@ console.log("\n── a run ──");
   const puts = fakeMotive(reports, { ignorePuts: new Set([666]) });
   const { db } = fakeDb(tables);
   const r = await runResolve({ motiveKey: "k", enabled: true, from: FROM, db }, { write: true });
+  is(puts.filter((p) => p.id === 554).length, 0,
+    "nothing is sent to the other report on the same log — the post-trip the defect is not on");
   const to555 = puts.filter((p) => p.id === 555);
   is(to555.length, 1, "one update to the report with the new repair on it — the first form Motive takes");
   is(to555[0]?.body.time, "2026-12-01T11:02:00Z", "it carries the report's own inspection time, unchanged");
@@ -258,15 +281,15 @@ console.log("\n── a run ──");
   is(sent.flatMap((s) => s.resolved_defects).join(","), "1",
     "it carries only the new repair — not the one resolved by hand, not the old one");
   is(sent[0]?.mechanic_name, "Alex Testmech", "under the mechanic's name, not his email");
-  is(sent[0]?.mechanic_id, 111, "…with his Motive id");
+  is(sent[0]?.resolver_id, 111, "…with his Motive id, as resolver_id");
   is(sent[0]?.mechanic_note, "Patched", "…and what he wrote");
   is(link(tables, "L1").sent_status, "repaired", "the new repair, read back as repaired, is recorded as sent");
   is(link(tables, "L1").report_id, 555, "…against the report it was sent to");
-  is(reports[0].inspected_parts[1].mechanic_details.mechanic_name, "Real Mechanic",
+  is(reports.find((r) => r.id === 555).inspected_parts[1].mechanic_details.mechanic_name, "Real Mechanic",
     "the one resolved by hand in Motive still carries the real mechanic's name");
   is(link(tables, "L2").sent_by, "Real Mechanic", "…and is recorded here as done, by them");
   is(link(tables, "L3").sent_status, null, "the old repair is untouched");
-  is(reports[0].inspected_parts[2].status, "open", "…and still open in Motive");
+  is(reports.find((r) => r.id === 555).inspected_parts[2].status, "open", "…and still open in Motive");
   is(link(tables, "L4").sent_status, null, "an update Motive answered 200 to but did not apply is NOT recorded as sent");
   is(link(tables, "L4").attempts, 1, "…it counts an attempt");
   truthy(/still shows 4: open/.test(link(tables, "L4").last_error || ""), "…saying what Motive still shows");
