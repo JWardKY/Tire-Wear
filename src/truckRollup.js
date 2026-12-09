@@ -121,3 +121,51 @@ export function rollUp(f, { from, to, dualMatch = DUAL_LIMIT } = {}) {
     pmSoon: f.pmDue.filter((p) => p.level === "soon").length,
   };
 }
+
+/* ── Every work order on the truck ────────────────────────────────
+   Open, in progress, on hold, done and cancelled, newest first, each
+   with the hours booked to it and the parts that went on it — the list
+   somebody opens a truck's file to click through. `show` narrows it:
+   "open" is anything not finished or cancelled. From/To apply to the day
+   the order was raised. */
+const ORDER_STATE = {
+  open: "Open", "in progress": "In progress", done: "Done", cancelled: "Cancelled",
+};
+export function orderState(w = {}) {
+  if (w.holdReason && w.state !== "done" && w.state !== "cancelled") return "On hold";
+  return ORDER_STATE[w.state] || w.state || "—";
+}
+export const isOpenOrder = (w = {}) => w.state !== "done" && w.state !== "cancelled";
+
+export function orderRows(f = {}, { from = "", to = "", show = "all" } = {}) {
+  const hoursBy = new Map(), partsBy = new Map();
+  for (const h of f.hours || []) {
+    if (!h.workOrder) continue;
+    hoursBy.set(h.workOrder, (hoursBy.get(h.workOrder) || 0) + (Number(h.hours) || 0));
+  }
+  for (const p of f.parts || []) {
+    if (!p.workOrder || p.kind !== "issue") continue;
+    const cur = partsBy.get(p.workOrder) || { lines: 0, cost: 0 };
+    cur.lines += 1;
+    cur.cost += (Number(p.cost) || 0) * (Number(p.qty) || 0);
+    partsBy.set(p.workOrder, cur);
+  }
+  return (f.orders || [])
+    .filter((w) => {
+      const d = String(w.at || "").slice(0, 10);
+      if (from && d < from) return false;
+      if (to && d > to) return false;
+      if (show === "open") return isOpenOrder(w);
+      if (show === "done") return w.state === "done";
+      if (show === "cancelled") return w.state === "cancelled";
+      return true;
+    })
+    .sort((a, b) => String(b.at || "").localeCompare(String(a.at || "")) || String(b.wo).localeCompare(String(a.wo)))
+    .map((w) => ({
+      ...w,
+      stateLabel: orderState(w),
+      hours: hoursBy.get(w.wo) || 0,
+      partLines: partsBy.get(w.wo)?.lines || 0,
+      partsCost: partsBy.get(w.wo)?.cost || 0,
+    }));
+}

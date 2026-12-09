@@ -73,7 +73,7 @@ function byUrgency(a, b) {
   return av - bv;
 }
 
-export default function PmSection({ who, tab, onBusy }) {
+export default function PmSection({ who, tab, onBusy, focus, onClearFocus }) {
   const [ready, setReady] = useState(false);
   const [err, setErr] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -151,6 +151,7 @@ export default function PmSection({ who, tab, onBusy }) {
             onEdit={(p) => setEditingProgram(p)} />
         ) : tab === "history" ? (
           <History programs={programs} vehicles={vehicles} busy={busy} who={who}
+            focusVehId={focus?.vehId || null} onClearFocus={onClearFocus}
             onErr={setErr}
             onDelete={(r) => run(() => shop.deleteCompletion(r.id))} />
         ) : (
@@ -375,7 +376,7 @@ function Board({ shown, main, q, setQ, busy, setRecording }) {
    The filters are a range, a truck and a service, because those are the
    three ways somebody arrives: "what did we do last month", "what has
    DT-885 had", "when did we last grease anything". */
-function History({ programs, vehicles, busy, onErr, onDelete, who }) {
+function History({ programs, vehicles, busy, onErr, onDelete, who, focusVehId, onClearFocus }) {
   const [rows, setRows] = useState(null);
   /* Photos per service record, and the record a photo is being taken for. */
   const [pics, setPics] = useState(new Map());
@@ -390,6 +391,15 @@ function History({ programs, vehicles, busy, onErr, onDelete, who }) {
   const [programId, setProgramId] = useState("all");
   const [q, setQ] = useState("");
   const [confirming, setConfirming] = useState(null);
+
+  /* Arrived from a truck's file: that truck, every service it has had,
+     not just the last three months. */
+  useEffect(() => {
+    if (!focusVehId) return;
+    setVehId(focusVehId);
+    setFrom("");
+    onClearFocus?.();
+  }, [focusVehId, onClearFocus]);
 
   const load = useCallback(async () => {
     try {
