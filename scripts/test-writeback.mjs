@@ -186,18 +186,20 @@ function fakeMotive(reports, { ignorePuts = new Set() } = {}) {
          mechanic_signed_at on every entry. */
       if (body.inspection_report) return json({ error_message: "time is missing" }, 400);
       const missing = [!body.time && "time is missing",
-        (body.defect_statuses || []).some((st) => !st.mechanic_signed_at)
+        [].concat(body.defect_statuses || []).some((st) => !st.mechanic_signed_at)
           && "defect_statuses[mechanic_signed_at] is missing"].filter(Boolean);
       if (missing.length) return json({ error_message: missing.join(", ") }, 400);
       /* And what it answered on 12/06 to an entry carrying mechanic_id. */
       const KEYS = new Set(["status", "mechanic_note", "resolver_id", "mechanic_name", "mechanic_signed_at",
         "resolved_defects", "external_resolver_id"]);
-      if (!Array.isArray(body.defect_statuses)
-          || body.defect_statuses.some((st) => Object.keys(st).some((k) => !KEYS.has(k)))) {
+      /* And as the live backlog showed: one object is taken, a list is
+         "defect_statuses is invalid" whatever is in it. */
+      const st0 = body.defect_statuses;
+      if (Array.isArray(st0) || !st0 || Object.keys(st0).some((k) => !KEYS.has(k))) {
         return json({ error_message: "defect_statuses is invalid" }, 400);
       }
       if (!ignorePuts.has(id)) {
-        for (const st of body.defect_statuses) {
+        for (const st of [body.defect_statuses]) {
           for (const pid of st.resolved_defects) {
             const part = r.inspected_parts.find((p) => p.id === pid);
             if (part) { part.status = st.status; part.mechanic_details = { mechanic_name: st.mechanic_name }; }
@@ -275,8 +277,9 @@ console.log("\n── a run ──");
     "nothing is sent to the other report on the same log — the post-trip the defect is not on");
   const to555 = puts.filter((p) => p.id === 555);
   is(to555.length, 1, "one update to the report with the new repair on it — the first form Motive takes");
+  truthy(!Array.isArray(to555[0]?.body.defect_statuses), "…sent as one entry, the way Motive takes it");
   is(to555[0]?.body.time, "2026-12-01T11:02:00Z", "it carries the report's own inspection time, unchanged");
-  const sent = (to555[0]?.body || {}).defect_statuses || [];
+  const sent = [].concat((to555[0]?.body || {}).defect_statuses || []);
   is(sent[0]?.mechanic_signed_at, "2026-12-05T09:00:00.000Z", "…and when the mechanic recorded the repair");
   is(sent.flatMap((s) => s.resolved_defects).join(","), "1",
     "it carries only the new repair — not the one resolved by hand, not the old one");

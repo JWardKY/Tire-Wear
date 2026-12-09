@@ -744,28 +744,44 @@ export function resolveBody(defectStatuses, { time } = {}) {
   return { ...(time ? { time } : {}), defect_statuses: defectStatuses };
 }
 
-/* The forms tried, in order, each only after Motive refused the one
-   before with a 400/422 — a refused request changed nothing, and the
-   read-back decides whether anything worked. Flat with an array is what
-   Motive's docs show; one entry as a bare object and the wrapped form
-   are the fallbacks. */
-export function resolveBodies(defectStatuses, { time } = {}) {
+/* The forms tried for one repair entry, in order, each only after
+   Motive refused the one before with a 400/422. A refused request changed
+   nothing, and the read-back decides whether anything worked.
+
+   What Motive actually takes, found on the live backlog in December:
+   `defect_statuses` as ONE object, not a list — a list came back
+   "defect_statuses is invalid" every time, the object went in every
+   time. So the object goes first, and a report with two repairs on it
+   (two mechanics, or two days) is two requests, one entry each. */
+export function resolveBodies(entry, { time } = {}) {
   const t = time ? { time } : {};
-  const out = [{ shape: "flat", body: { ...t, defect_statuses: defectStatuses } }];
-  if (defectStatuses.length === 1) out.push({ shape: "flat-object", body: { ...t, defect_statuses: defectStatuses[0] } });
-  out.push({ shape: "wrapped", body: { inspection_report: { ...t, defect_statuses: defectStatuses } } });
-  return out;
+  return [
+    { shape: "flat-object", body: { ...t, defect_statuses: entry } },
+    { shape: "flat", body: { ...t, defect_statuses: [entry] } },
+    { shape: "wrapped", body: { inspection_report: { ...t, defect_statuses: entry } } },
+  ];
 }
 
-export async function putDefectStatuses(key, reportId, defectStatuses, { time } = {}) {
+async function putOne(key, reportId, entry, { time } = {}) {
   const said = [];
-  for (const { shape, body } of resolveBodies(defectStatuses, { time })) {
+  for (const { shape, body } of resolveBodies(entry, { time })) {
     const r = await putJSON(`/v2/inspection_reports/${reportId}`, key, body);
     if (r.ok) return { ...r, shape };
     said.push(`${shape}: ${r.status} ${r.text}`);
     if (r.status !== 400 && r.status !== 422) return { ...r, shape, text: said.join(" | ") };
   }
   return { ok: false, status: 400, shape: "none", text: said.join(" | ") };
+}
+
+/* Every entry its own request. ok when at least one went in: which
+   parts actually changed is the read-back's call, part by part. */
+export async function putDefectStatuses(key, reportId, defectStatuses, { time } = {}) {
+  const results = [];
+  for (const entry of defectStatuses) results.push(await putOne(key, reportId, entry, { time }));
+  const good = results.filter((r) => r.ok);
+  if (!good.length) return { ...results[0], text: results.map((r) => r.text).join(" || ") };
+  return { ok: true, status: good[0].status, shape: [...new Set(good.map((r) => r.shape))].join(","),
+           text: "", refused: results.length - good.length };
 }
 
 /* Finding the id the update endpoint wants.

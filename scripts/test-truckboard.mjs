@@ -120,6 +120,14 @@ const rows = {
       completion_note: "Replaced", assigned_to: "m1", assigned_name: "Dylan Barnes",
       assigned_at: "2026-08-01T09:30:00Z", hold_reason: null, hold_since: null,
       source_key: null, created_by: null, updated_at: "2026-08-03T15:00:00Z" },
+    /* Cancelled: on the truck's list, never in Right now. */
+    { id: "w3", vehicle_id: V, unit_number: "DT-881", wo_number: "WO-26-0031",
+      kind: "repair", title: "Mirror bracket", detail: "Written up twice", priority: "today",
+      state: "cancelled", created_at: "2026-09-13T09:00:00Z", started_at: null,
+      completed_at: null, completed_by: null, completion_note: "Duplicate",
+      assigned_to: null, assigned_name: null, assigned_at: null, hold_reason: null,
+      hold_since: null, source_key: null, created_by: null,
+      updated_at: "2026-09-13T10:00:00Z" },
   ],
   tw_pm_due: [
     { vehicle_id: V, truck: "DT-881", division: "DT", program_id: "g1", program: "A service",
@@ -417,6 +425,73 @@ ok("…with its own hours", /Not this truck/.test(t));
 ok("…and none of DT-881's", !/Chamber leaking air/.test(t));
 ok("a truck with no tires says so", /No tires entered for this unit/.test(t));
 ok("…and no pair is invented for it", !/mismatched dual/i.test(t));
+
+console.log("\n── every work order, and opening one ──");
+await page.getByRole("button", { name: /Another truck/i }).click();
+await page.waitForTimeout(400);
+await page.locator('input[placeholder*="881"]').fill("881");
+await page.waitForTimeout(500);
+await page.getByRole("button", { name: /^DT-881/ }).first().click();
+await page.waitForTimeout(1500);
+{
+  const allOfIt = page.getByRole("button", { name: "All of it", exact: true });
+  if (await allOfIt.count()) { await allOfIt.first().click(); await page.waitForTimeout(900); }
+}
+const woCard = page.locator("#truck-wo");
+let wo = await woCard.innerText();
+ok("there is a Work orders section", /Work orders/.test(wo));
+ok("…with every order on the truck",
+  /WO-26-0024/.test(wo) && /WO-26-0009/.test(wo) && /WO-26-0031/.test(wo), wo.slice(0, 400));
+ok("…in plain states", /On hold/.test(wo) && /Done/.test(wo) && /Cancelled/.test(wo));
+ok("…the done one with its hours", /WO-26-0009[\s\S]{0,300}5\.50/.test(wo), wo);
+ok("a jump button leads to it",
+  (await page.getByRole("button", { name: "Work orders", exact: true }).count()) > 0);
+const now = await page.locator("#truck-now").innerText();
+ok("a cancelled order is not an open job", !/WO-26-0031/.test(now));
+ok("…but the open one still is", /WO-26-0024/.test(now));
+
+await woCard.getByRole("button", { name: /^Done · / }).click();
+await page.waitForTimeout(300);
+wo = await woCard.innerText();
+ok("filtering to Done shows only done orders",
+  /WO-26-0009/.test(wo) && !/WO-26-0024/.test(wo) && !/WO-26-0031/.test(wo));
+
+/* The point of all this: one tap from the truck to the order. The done
+   order is outside the Work page's default list, so this also proves
+   the list widens to find it rather than landing on nothing. */
+await woCard.getByRole("button", { name: "WO-26-0009", exact: true }).click();
+await page.waitForTimeout(1800);
+t = await page.locator("body").innerText();
+ok("tapping the number opens that work order", /Marker light/.test(t) && /WO-26-0009/.test(t),
+  t.slice(0, 300));
+ok("…on the Work page, not the truck file", !/which truck/i.test(t) && !/Everything that has happened/.test(t));
+ok("opening it wrote nothing", writes.length === 0, JSON.stringify(writes.slice(0, 2)));
+
+console.log("\n── services, from the truck ──");
+{
+  const tabBtn = page.getByRole("button", { name: "Truck file", exact: true });
+  if (await tabBtn.first().isVisible()) await tabBtn.first().click();
+  else {
+    await page.getByRole("button", { name: "More", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Truck file", exact: true }).click();
+  }
+}
+await page.waitForTimeout(900);
+if (!(await page.locator("#truck-pm").count())) {
+  await page.locator('input[placeholder*="881"]').fill("881");
+  await page.waitForTimeout(500);
+  await page.getByRole("button", { name: /^DT-881/ }).first().click();
+  await page.waitForTimeout(1500);
+}
+await page.getByRole("button", { name: "Open in PM history", exact: true }).click();
+await page.waitForTimeout(1800);
+t = await page.locator("body").innerText();
+ok("Open in PM history opens the PM history", /Every truck|Oil and filters/.test(t), t.slice(0, 300));
+const pickedTruck = await page.locator("select").evaluateAll((ss) =>
+  ss.map((s) => s.options[s.selectedIndex]?.text || ""));
+ok("…on this truck", pickedTruck.includes("DT-881"), JSON.stringify(pickedTruck));
+/* June is older than the history's usual three months. */
+ok("…every service it has had, not just recent ones", /Oil and filters/.test(t));
 
 console.log("\npage errors:", errors.length ? errors : "none");
 bad += errors.length;

@@ -1,11 +1,11 @@
-import React, { useState, useEffect, useMemo, useRef, useCallback } from "react";
+import React, { useState, useEffect, useMemo, useRef, useCallback, createContext, useContext } from "react";
 import { C, FD, FB, FM } from "./theme.js";
 import {
   fmtDate, nf, toCSV, Btn, Field, SectionLabel, inp, th, td, tdNum, linkBtn,
 } from "./ui.jsx";
 import { reportOf, csvRows, filenameFor } from "./truckReport.js";
 import * as file from "./truckFile.js";
-import { findUnits, rollUp } from "./truckRollup.js";
+import { findUnits, rollUp, orderRows, isOpenOrder } from "./truckRollup.js";
 import { sayType } from "./retread.js";
 import { sayOffline } from "./dbError.js";
 
@@ -24,6 +24,7 @@ import { sayOffline } from "./dbError.js";
 
 const SECTIONS = [
   ["now", "Right now"],
+  ["wo", "Work orders"],
   ["time", "Mechanic time"],
   ["tires", "Tires"],
   ["pm", "Services"],
@@ -43,7 +44,27 @@ const KIND_LABEL = {
   pm: "Service", tires: "Tires", order: "Order",
 };
 
-export default function TruckFileSection({ onBusy }) {
+/* The app's own navigation, handed down once rather than through every
+   card, so any work order number on the page can open the order. */
+const GoContext = createContext(null);
+
+/* A work order number that opens that order on the Work page. Plain
+   text where there is no number, or nowhere to go. Opening an order is
+   not writing to it, so the page stays a report. */
+function WoLink({ wo }) {
+  const go = useContext(GoContext);
+  if (!wo) return "—";
+  if (!go) return <span style={{ fontFamily: FM, fontSize: 12.5 }}>{wo}</span>;
+  return (
+    <button type="button" onClick={() => go("work", "orders", { wo })} title={`Open ${wo}`}
+      style={{ ...linkBtn, fontFamily: FM, fontWeight: 600, fontSize: 12.5,
+        color: C.green700, textDecoration: "underline", padding: 0, whiteSpace: "nowrap" }}>
+      {wo}
+    </button>
+  );
+}
+
+export default function TruckFileSection({ onBusy, go }) {
   const [units, setUnits] = useState([]);
   const [typed, setTyped] = useState("");
   const [picked, setPicked] = useState(null);
@@ -200,12 +221,15 @@ export default function TruckFileSection({ onBusy }) {
             ))}
           </div>
 
+          <GoContext.Provider value={go || null}>
           <RightNow f={f} roll={roll} />
+          <WorkOrders f={f} from={from} to={to} />
           <MechanicTime f={f} roll={roll} from={from} to={to} />
           <Tires f={f} roll={roll} />
           <Services f={f} roll={roll} from={from} to={to} />
           <Parts f={f} from={from} to={to} />
           <Everything f={f} from={from} to={to} />
+          </GoContext.Provider>
         </>
       )}
     </div>
@@ -325,7 +349,8 @@ const Row = ({ children }) => (
 /* ── Right now ────────────────────────────────────────────────── */
 function RightNow({ f, roll }) {
   const open = f.defects.filter((d) => d.state !== "repaired");
-  const jobs = f.orders.filter((w) => w.state !== "done");
+  /* Not finished and not cancelled: a cancelled order is not a job. */
+  const jobs = f.orders.filter(isOpenOrder);
   const due = f.pmDue.filter((p) => p.level === "over" || p.level === "soon");
   const odd = roll.mismatchedPairs;
 
@@ -355,7 +380,7 @@ function RightNow({ f, roll }) {
                     </td>
                     <td style={{ ...td, color: C.muted }}>{d.driver || d.source || "—"}</td>
                     <td style={{ ...td, ...tdNum }}>{d.count || 1}</td>
-                    <td style={{ ...td, fontFamily: FM, fontSize: 12.5 }}>{d.workOrder || "—"}</td>
+                    <td style={td}><WoLink wo={d.workOrder} /></td>
                   </Row>
                 ))}
               </Table>
@@ -368,7 +393,7 @@ function RightNow({ f, roll }) {
               <Table head={["Order", "What", "State", "Who has it", "Opened"]} min={620}>
                 {jobs.map((w) => (
                   <Row key={w.id}>
-                    <td style={{ ...td, fontFamily: FM, fontWeight: 600 }}>{w.wo}</td>
+                    <td style={td}><WoLink wo={w.wo} /></td>
                     <td style={td}>
                       <b>{w.title}</b>
                       {w.detail && <div style={{ fontSize: 12.5, color: C.muted, marginTop: 2 }}>{w.detail}</div>}
@@ -512,7 +537,7 @@ function MechanicTime({ f, roll, from, to }) {
                     </div>
                   )}
                 </td>
-                <td style={{ ...td, fontFamily: FM, fontSize: 12.5 }}>{h.workOrder || "—"}</td>
+                <td style={td}><WoLink wo={h.workOrder} /></td>
               </Row>
             ))}
           </Table>
@@ -601,13 +626,94 @@ function Tires({ f, roll }) {
   );
 }
 
+/* ── Every work order on the truck ─────────────────────────────── */
+const WO_FILTERS = [["all", "All"], ["open", "Open"], ["done", "Done"], ["cancelled", "Cancelled"]];
+const STATE_TONE = { "In progress": C.green700, "On hold": C.watch, "Done": C.good, "Cancelled": C.muted };
+
+function WorkOrders({ f, from, to }) {
+  const [show, setShow] = useState("all");
+  const [all, setAll] = useState(false);
+  const rows = orderRows(f, { from, to, show });
+  const shown = all ? rows : rows.slice(0, 40);
+  const counts = Object.fromEntries(
+    WO_FILTERS.map(([k]) => [k, orderRows(f, { from, to, show: k }).length]));
+  const label = WO_FILTERS.find(([k]) => k === show)[1].toLowerCase();
+
+  return (
+    <Card id="wo" title="Work orders"
+      note={`${counts.all} on this truck${from || to ? " in range" : ""} · tap a number to open it`}>
+      <div className="flex flex-wrap no-print" style={{ gap: 5, marginBottom: 10 }}>
+        {WO_FILTERS.map(([k, name]) => (
+          <button key={k} type="button" onClick={() => { setShow(k); setAll(false); }}
+            style={{ fontFamily: FD, fontSize: 12, letterSpacing: "0.05em",
+              textTransform: "uppercase", padding: "4px 10px", borderRadius: 4,
+              cursor: "pointer", border: `1px solid ${show === k ? C.green700 : C.line}`,
+              background: show === k ? C.green700 : "#fff",
+              color: show === k ? "#fff" : C.ink }}>
+            {name} · {counts[k]}
+          </button>
+        ))}
+      </div>
+      {!rows.length ? (
+        <Empty>No {show === "all" ? "" : `${label} `}work orders on this
+          truck{from || to ? " in that range" : ""}.</Empty>
+      ) : (
+        <>
+          <Table head={["Order", "What", "State", "Who", "Opened", "Finished", "Hours", "Parts"]}
+            right={[6, 7]} min={820}>
+            {shown.map((w) => (
+              <Row key={w.id}>
+                <td style={td}><WoLink wo={w.wo} /></td>
+                <td style={td}>
+                  <b>{w.title}</b>
+                  {w.detail && <div style={{ fontSize: 12.5, color: C.muted, marginTop: 2 }}>{w.detail}</div>}
+                </td>
+                <td style={{ ...td, whiteSpace: "nowrap", fontWeight: 600,
+                  color: STATE_TONE[w.stateLabel] || C.ink }}>
+                  {w.stateLabel}
+                  {w.stateLabel === "On hold" && w.holdReason && (
+                    <div style={{ fontSize: 12, color: C.muted, fontWeight: 400 }}>{w.holdReason}</div>
+                  )}
+                </td>
+                <td style={{ ...td, color: C.muted }}>{w.completedBy || w.assigned || "—"}</td>
+                <td style={{ ...td, whiteSpace: "nowrap", color: C.muted }}>{day(w.at)}</td>
+                <td style={{ ...td, whiteSpace: "nowrap", color: C.muted }}>
+                  {w.state === "done" && w.completedAt ? day(w.completedAt) : "—"}
+                </td>
+                <td style={{ ...td, ...tdNum }}>{w.hours ? nf(w.hours, 2) : "—"}</td>
+                <td style={{ ...td, ...tdNum }}>
+                  {w.partLines ? `${w.partLines}${w.partsCost ? ` · $${nf(w.partsCost, 2)}` : ""}` : "—"}
+                </td>
+              </Row>
+            ))}
+          </Table>
+          {rows.length > shown.length && (
+            <button type="button" onClick={() => setAll(true)} className="no-print"
+              style={{ ...linkBtn, marginTop: 8 }}>
+              Show all {rows.length}
+            </button>
+          )}
+        </>
+      )}
+    </Card>
+  );
+}
+
 /* ── Services ─────────────────────────────────────────────────── */
 function Services({ f, roll, from, to }) {
+  const go = useContext(GoContext);
   const done = f.services
     .filter((s) => (!from || s.date >= from) && (!to || s.date <= to));
   return (
     <Card id="pm" title="Services"
       note={`${done.length} recorded${from || to ? " in range" : ""}`}>
+      {go && f.unit?.id && (
+        <div className="no-print" style={{ marginBottom: 10 }}>
+          <Btn tone="ghost" onClick={() => go("pm", "history", { vehId: f.unit.id })}>
+            Open in PM history
+          </Btn>
+        </div>
+      )}
       {!done.length ? (
         <Empty>No services recorded against this unit{from || to ? " in that range" : ""}.</Empty>
       ) : (
@@ -663,7 +769,7 @@ function Parts({ f, from, to }) {
                 <td style={{ ...td, ...tdNum, color: C.muted }}>{p.cost == null ? "—" : `$${nf(p.cost, 2)}`}</td>
                 <td style={{ ...td, ...tdNum }}>{p.cost == null ? "—" : `$${nf(p.cost * p.qty, 2)}`}</td>
                 <td style={{ ...td, color: C.muted }}>{p.who || "—"}</td>
-                <td style={{ ...td, fontFamily: FM, fontSize: 12.5 }}>{p.workOrder || "—"}</td>
+                <td style={td}><WoLink wo={p.workOrder} /></td>
               </Row>
             ))}
           </Table>
@@ -722,7 +828,7 @@ function Everything({ f, from, to }) {
                 <td style={{ ...td, maxWidth: 420 }}>{r.summary}</td>
                 <td style={{ ...td, color: C.muted }}>{r.who || "—"}</td>
                 <td style={{ ...td, ...tdNum }}>{r.hours == null ? "—" : nf(r.hours, 2)}</td>
-                <td style={{ ...td, fontFamily: FM, fontSize: 12.5 }}>{r.workOrder || "—"}</td>
+                <td style={td}><WoLink wo={r.workOrder} /></td>
               </Row>
             ))}
           </Table>

@@ -14,7 +14,7 @@
    Needs nothing: no database, no browser.
      node scripts/test-truckfile.mjs
 */
-import { findUnits, rollUp, squash } from "../src/truckRollup.js";
+import { findUnits, rollUp, squash, orderRows, orderState } from "../src/truckRollup.js";
 
 let failed = 0;
 const ok = (name, cond, detail) => {
@@ -199,6 +199,45 @@ eq("no mechanics", none.mechanics.length, 0);
 eq("no money", none.partsCost, 0);
 ok("and nothing major is open on it", !none.majorDefect);
 eq("no tires, no pairs", none.mismatchedPairs.length, 0);
+
+/* ── Every work order on the truck ── */
+{
+  const f = {
+    orders: [
+      { id: "1", wo: "WO-26-0100", state: "done", at: "2026-10-01T12:00:00Z", title: "Brakes" },
+      { id: "2", wo: "WO-26-0200", state: "open", at: "2026-12-01T12:00:00Z", title: "Air leak", holdReason: "Waiting on a part" },
+      { id: "3", wo: "WO-26-0150", state: "in progress", at: "2026-11-15T12:00:00Z", title: "Mirror" },
+      { id: "4", wo: "WO-26-0090", state: "cancelled", at: "2026-09-20T12:00:00Z", title: "Duplicate" },
+    ],
+    hours: [
+      { workOrder: "WO-26-0100", hours: 2.5 }, { workOrder: "WO-26-0100", hours: 1 },
+      { workOrder: "WO-26-0150", hours: 0.75 }, { workOrder: "", hours: 9 },
+    ],
+    parts: [
+      { workOrder: "WO-26-0100", kind: "issue", qty: 2, cost: 18.5 },
+      { workOrder: "WO-26-0100", kind: "receive", qty: 2, cost: 18.5 },
+      { workOrder: "WO-26-0150", kind: "issue", qty: 1, cost: null },
+    ],
+  };
+  const all = orderRows(f);
+  eq("every order is listed, cancelled ones too", all.length, 4);
+  eq("newest first", all.map((r) => r.wo).join(","), "WO-26-0200,WO-26-0150,WO-26-0100,WO-26-0090");
+  const brakes = all.find((r) => r.wo === "WO-26-0100");
+  eq("hours booked to the order are added up", brakes.hours, 3.5);
+  eq("parts that went on it are counted — issues, not receipts", brakes.partLines, 1);
+  eq("…and costed", brakes.partsCost, 37);
+  eq("hours with no order are on no order", all.reduce((a, r) => a + r.hours, 0), 4.25);
+  eq("open means not finished and not cancelled",
+    orderRows(f, { show: "open" }).map((r) => r.wo).join(","), "WO-26-0200,WO-26-0150");
+  eq("done", orderRows(f, { show: "done" }).map((r) => r.wo).join(","), "WO-26-0100");
+  eq("cancelled", orderRows(f, { show: "cancelled" }).map((r) => r.wo).join(","), "WO-26-0090");
+  eq("dates narrow by the day it was raised",
+    orderRows(f, { from: "2026-11-01", to: "2026-11-30" }).map((r) => r.wo).join(","), "WO-26-0150");
+  eq("an open order waiting on a part says on hold", orderState(f.orders[1]), "On hold");
+  eq("a cancelled one says cancelled", orderState(f.orders[3]), "Cancelled");
+  eq("a finished one with an old hold reason is just done",
+    orderState({ state: "done", holdReason: "old" }), "Done");
+}
 
 console.log(failed ? `\n${failed} failed\n` : "\nAll good\n");
 process.exit(failed ? 1 : 0);
