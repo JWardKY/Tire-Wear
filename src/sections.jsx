@@ -90,6 +90,7 @@ export const SECTIONS = [
     subTabs: [
       ["fleet", "Fleet"],
       ["analysis", "Analysis"],
+      ["pulled", "Pulled tires"],
       ["catalog", "Tire catalog"],
       ["settings", "Settings"],
     ],
