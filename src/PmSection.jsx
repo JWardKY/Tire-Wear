@@ -9,7 +9,7 @@ import { TakePhotoDialog, PhotoStrip } from "./ShopPhotos.jsx";
 import * as shop from "./shopData.js";
 import { saySo, sayOffline, tooBig } from "./dbError.js";
 import * as pmOdo from "./pmOdo.js";
-import { kindOf } from "./pmFromCard.js";
+import { kindOf, boardProgram } from "./pmFromCard.js";
 
 /* ── The PM section ───────────────────────────────────────────────
    A program is a service and how often it is due, by miles or by
@@ -204,10 +204,7 @@ export default function PmSection({ who, tab, onBusy, focus, onClearFocus }) {
    And the trucks with no 15K on record at all, because a truck with no
    record can never come due — it is the one this page would otherwise
    never mention. */
-export function boardProgram(programs = []) {
-  const live = programs.filter((p) => p.active !== false && kindOf(p.name) === "service");
-  return live.find((p) => /15\s?k/i.test(p.name)) || live[0] || null;
-}
+export { boardProgram };
 
 /* Due, coming up, and never recorded — the three parts of the page. */
 export function splitBoard(rows = []) {

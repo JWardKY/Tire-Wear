@@ -79,9 +79,13 @@ const rows = {
     order("w4", "WO-26-0104", "done", { completed_at: ago(20), completed_by: "tester" }),
     order("w5", "WO-26-0105", "cancelled"),
   ],
-  tw_pm_due: [pm("g1", "A service", "over"), pm("g2", "Greasing", "soon"), pm("g3", "DOT", "ok")],
-  tw_pm_programs: [{ id: "g1", name: "A service", category: "Engine" },
-    { id: "g2", name: "Greasing", category: "Chassis" }, { id: "g3", name: "DOT", category: "Safety" }],
+  /* Greasing is overdue too, but PM → Due is the 15K service only, so
+     the card must not count it: the card and the page it opens agree. */
+  tw_pm_due: [pm("g1", "15K service", "over"), pm("g2", "Chassis lube / grease", "over"),
+    pm("g3", "DOT annual inspection", "ok")],
+  tw_pm_programs: [{ id: "g1", name: "15K service", category: "Engine", interval_miles: 15000 },
+    { id: "g2", name: "Chassis lube / grease", category: "Chassis", interval_miles: 5000 },
+    { id: "g3", name: "DOT annual inspection", category: "Safety", interval_months: 12 }],
   tw_pm_completions: [],
   tw_tires: [tire("t1", "1L", null), tire("t2", "3RO", null), tire("t3", "3RI", ago(3).slice(0, 10))],
   tw_tire_wear: [
@@ -157,7 +161,9 @@ ok("open defects: 2, one major", (await val("Open defects")) === "2" && /1 major
 ok("work orders open: 2 (not done, not cancelled)", (await val("Work orders open")) === "2", await card("Work orders open"));
 ok("…one on hold, one done this week", /1 on hold · 1 done last 7 days/.test(await card("Work orders open")),
   await card("Work orders open"));
-ok("PM overdue: 1, one more soon", (await val("PM overdue")) === "1" && /1 more due soon/.test(await card("PM overdue")));
+ok("PM overdue: the 15K service only, not the overdue grease",
+  (await val("PM overdue")) === "1" && /15K service · 0 more due soon/.test(await card("PM overdue")),
+  await card("PM overdue"));
 ok("waiting on Motive: 1", (await val("Waiting on Motive")) === "1");
 ok("tires at pull depth: the steer at 5/32", (await val("Tires at pull depth")) === "1",
   await card("Tires at pull depth"));
@@ -173,6 +179,8 @@ await page.locator(".dash-card", { hasText: "PM overdue" }).click();
 await page.waitForTimeout(1200);
 await shot("pm-due");
 ok("a card opens the list it counts", (await crumb()) === "Shop / PM / Due", await crumb());
+t = await page.locator("main").innerText();
+ok("…and the page says the same number as the card", /15K service: 1 overdue · 0 due soon/.test(t), t.slice(0, 300));
 t = await side.innerText();
 ok("…and the left menu opens PM's own pages under it", /Due[\s\S]*History[\s\S]*Programs/.test(t), t);
 

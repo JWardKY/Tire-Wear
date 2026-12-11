@@ -53,7 +53,7 @@ export default function DashboardSection({ go }) {
     { label: "Work orders open", icon: "work", value: n.woOpen,
       sub: `${n.woHold} on hold · ${n.woDoneWeek} done last 7 days`, to: () => go?.("work", "orders") },
     { label: "PM overdue", icon: "pm", value: n.pmOver, alert: n.pmOver > 0,
-      sub: `${n.pmSoon} more due soon`, to: () => go?.("pm", "due") },
+      sub: `${n.pmName || "PM"} · ${n.pmSoon} more due soon`, to: () => go?.("pm", "due") },
     { label: "Waiting on Motive", icon: "check", value: n.waitingMotive,
       sub: "Repaired here, not yet closed in Motive", to: () => go?.("defects", "repaired") },
     { label: "Tires at pull depth", icon: "tire", value: n.tiresAtPull, alert: n.tiresAtPull > 0,

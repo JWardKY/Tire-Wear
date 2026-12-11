@@ -3,11 +3,13 @@
    (scripts/test-dashboard.mjs). dashboardData.js fetches and calls
    these. See there for which page each count matches. */
 
+import { boardProgram } from "./pmFromCard.js";
+
 const DAY = 86400000;
 const iso = (ms) => new Date(ms).toISOString();
 
 export function shopCounts({
-  defects = [], orders = [], pmDue = [], tires = [], wear = [], settings = {},
+  defects = [], orders = [], pmDue = [], pmPrograms = [], tires = [], wear = [], settings = {},
   parts = [], onClock = [], now = Date.now(),
 } = {}) {
   const live = defects.filter((d) => d.state !== "closed");
@@ -23,6 +25,10 @@ export function shopCounts({
     if (d == null) return false;
     return d <= (/^1[LR]$/.test(t.position || "") ? pullSteer : pullOther);
   });
+  /* PM → Due is the one service boardProgram picks (the 15K), so the
+     card counts that program's rows and nothing else. */
+  const pmMain = boardProgram(pmPrograms);
+  const pmRows = pmMain ? pmDue.filter((p) => p.program_id === pmMain.id) : [];
   const monthAgo = iso(now - 30 * DAY).slice(0, 10);
   const weekAgo = iso(now - 7 * DAY);
 
@@ -33,8 +39,9 @@ export function shopCounts({
     woOpen: woLive.length,
     woHold: woLive.filter((w) => w.hold_reason).length,
     woDoneWeek: orders.filter((w) => w.state === "done" && w.completed_at && w.completed_at >= weekAgo).length,
-    pmOver: pmDue.filter((p) => p.level === "over").length,
-    pmSoon: pmDue.filter((p) => p.level === "soon").length,
+    pmName: pmMain?.name || null,
+    pmOver: pmRows.filter((p) => p.level === "over").length,
+    pmSoon: pmRows.filter((p) => p.level === "soon").length,
     tiresAtPull: atPull.length,
     tiresPulledMonth: tires.filter((t) => t.removed_date && t.removed_date >= monthAgo).length,
     partsReorder: parts.filter((p) => p.stock_state === "low" || p.stock_state === "out").length,
