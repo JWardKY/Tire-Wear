@@ -127,6 +127,29 @@ export async function updatePart(id, fields) {
   check(await supabase.from("tw_parts").update(cols).eq("id", id));
 }
 
+/* ── Adding one part by hand ──────────────────────────────────────
+   `fields` comes from checkNewPart (newPart.js), already checked. The
+   part goes in at zero and what is on the shelf goes in as its first
+   movement, the same as every other change to a count — so the log
+   says where the opening number came from. Returns the new part's id. */
+export async function addPart(fields, who) {
+  const { data, error } = await supabase.from("tw_parts").insert({
+    part_number: fields.num, name: fields.name || null, shop: fields.shop,
+    category: fields.category || null, uom: fields.uom || "each",
+    min_qty: fields.min, max_qty: fields.max,
+    bin: fields.bin || null, unit_cost: fields.cost,
+    vendor_id: fields.vendorId || null,
+  }).select("id").single();
+  if (error) throw error;
+  if (fields.onHand) {
+    check(await supabase.from("tw_part_txns").insert({
+      part_id: data.id, kind: "adjust", qty_delta: fields.onHand,
+      note: "Opening count — part added", who,
+    }));
+  }
+  return data.id;
+}
+
 /* ── Carrying an import out ───────────────────────────────────── */
 
 export async function runImport(plan, who) {
