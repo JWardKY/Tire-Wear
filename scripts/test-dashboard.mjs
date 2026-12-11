@@ -67,6 +67,13 @@ console.log("\n── PM, tires, parts, clock ──");
 ok("PM over and soon: the 15K service only, as PM → Due shows",
   n.pmOver === 2 && n.pmSoon === 1, `${n.pmOver} over, ${n.pmSoon} soon`);
 ok("…and it says which service", n.pmName === "15K service", n.pmName);
+ok("grease over and soon: the grease program only, as PM → Due's second board",
+  n.greaseOver === 2 && n.greaseSoon === 1 && n.greaseName === "Chassis lube / grease",
+  `${n.greaseOver} over, ${n.greaseSoon} soon, ${n.greaseName}`);
+ok("…and the 15K never reaches the grease count, nor the DOT either", n.greaseOver + n.pmOver === 4);
+const offG = shopCounts({ pmDue: [{ program_id: "g", level: "over" }],
+  pmPrograms: [{ id: "g", name: "Chassis lube / grease", active: false }] });
+ok("a switched-off grease is not counted, and has no card", offG.greaseOver === 0 && offG.greaseName === null);
 const none = shopCounts({ pmDue: [{ program_id: "g", level: "over" }],
   pmPrograms: [{ id: "g", name: "Chassis lube / grease" }] });
 ok("no 15K service set up: nothing counted, as the page shows nothing", none.pmOver === 0 && none.pmName === null);
@@ -80,9 +87,9 @@ ok("on the clock", n.onClock === 3);
 
 const d2 = shopCounts({ tires: [{ id: "a", position: "1L" }], wear: [{ tire_id: "a", last_depth: 6 }] });
 ok("pull depths default to 6 steer / 4 other with no settings", d2.tiresAtPull === 1);
-{ const { pmName, ...counts } = shopCounts();
+{ const { pmName, greaseName, ...counts } = shopCounts();
   ok("an empty shop is all zeros, and no PM service named",
-    Object.values(counts).every((v) => v === 0) && pmName === null); }
+    Object.values(counts).every((v) => v === 0) && pmName === null && greaseName === null); }
 
 console.log("\n── activity ──");
 ok("no timecard or punch event is ever asked for",

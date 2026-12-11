@@ -45,6 +45,13 @@ export function boardProgram(programs = []) {
   return live.find((p) => /15\s?k/i.test(p.name)) || live[0] || null;
 }
 
+/* The grease, the second service on PM → Due: the first live program
+   whose name says grease or lube. The dashboard's grease card counts
+   this same program. */
+export function greaseProgram(programs = []) {
+  return programs.find((p) => p.active !== false && kindOf(p.name) === "grease") || null;
+}
+
 /* What the card says was done, as kinds. */
 export function kindsIn({ workTypes = [], text = "" } = {}) {
   const t = String(text || "");

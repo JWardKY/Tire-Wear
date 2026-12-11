@@ -79,8 +79,8 @@ const rows = {
     order("w4", "WO-26-0104", "done", { completed_at: ago(20), completed_by: "tester" }),
     order("w5", "WO-26-0105", "cancelled"),
   ],
-  /* Greasing is overdue too, but PM → Due is the 15K service only, so
-     the card must not count it: the card and the page it opens agree. */
+  /* Grease is overdue too. PM overdue counts the 15K board only and
+     Grease overdue the grease board, so each card matches its board. */
   tw_pm_due: [pm("g1", "15K service", "over"), pm("g2", "Chassis lube / grease", "over"),
     pm("g3", "DOT annual inspection", "ok")],
   tw_pm_programs: [{ id: "g1", name: "15K service", category: "Engine", interval_miles: 15000 },
@@ -145,7 +145,7 @@ const sideText = await side.innerText();
 ok("the left menu lists the Shop pages",
   ["Dashboard", "Now", "Defects", "Work orders", "PM", "Truck file"].every((n) => sideText.includes(n)), sideText);
 ok("…with the open defects counted beside Defects", /Defects\s*2/.test(sideText), sideText);
-ok("…and the overdue PM beside PM", /PM\s*1/.test(sideText), sideText);
+ok("…and the overdue PM beside PM: the 15K and the grease, both on PM → Due", /PM\s*2/.test(sideText), sideText);
 ok("…and who is on the clock beside Now", /Now\s*1 on/.test(sideText), sideText);
 
 console.log("\n── the dashboard ──");
@@ -164,6 +164,8 @@ ok("…one on hold, one done this week", /1 on hold · 1 done last 7 days/.test(
 ok("PM overdue: the 15K service only, not the overdue grease",
   (await val("PM overdue")) === "1" && /15K service · 0 more due soon/.test(await card("PM overdue")),
   await card("PM overdue"));
+ok("grease overdue has its own card", (await val("Grease overdue")) === "1"
+  && /Chassis lube \/ grease · 0 more due soon/.test(await card("Grease overdue")), await card("Grease overdue"));
 ok("waiting on Motive: 1", (await val("Waiting on Motive")) === "1");
 ok("tires at pull depth: the steer at 5/32", (await val("Tires at pull depth")) === "1",
   await card("Tires at pull depth"));
@@ -181,6 +183,8 @@ await shot("pm-due");
 ok("a card opens the list it counts", (await crumb()) === "Shop / PM / Due", await crumb());
 t = await page.locator("main").innerText();
 ok("…and the page says the same number as the card", /15K service: 1 overdue · 0 due soon/.test(t), t.slice(0, 300));
+ok("…and the grease card's number is the grease board's", /Chassis lube \/ grease: 1 overdue · 0 due soon/.test(t),
+  (t.match(/[^\n]*grease:[^\n]*/) || [""])[0]);
 t = await side.innerText();
 ok("…and the left menu opens PM's own pages under it", /Due[\s\S]*History[\s\S]*Programs/.test(t), t);
 

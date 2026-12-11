@@ -3,7 +3,7 @@
    (scripts/test-dashboard.mjs). dashboardData.js fetches and calls
    these. See there for which page each count matches. */
 
-import { boardProgram } from "./pmFromCard.js";
+import { boardProgram, greaseProgram } from "./pmFromCard.js";
 
 const DAY = 86400000;
 const iso = (ms) => new Date(ms).toISOString();
@@ -29,6 +29,9 @@ export function shopCounts({
      card counts that program's rows and nothing else. */
   const pmMain = boardProgram(pmPrograms);
   const pmRows = pmMain ? pmDue.filter((p) => p.program_id === pmMain.id) : [];
+  /* …and the grease, the second board on that page, counted the same way. */
+  const grease = greaseProgram(pmPrograms);
+  const greaseRows = grease ? pmDue.filter((p) => p.program_id === grease.id) : [];
   const monthAgo = iso(now - 30 * DAY).slice(0, 10);
   const weekAgo = iso(now - 7 * DAY);
 
@@ -42,6 +45,9 @@ export function shopCounts({
     pmName: pmMain?.name || null,
     pmOver: pmRows.filter((p) => p.level === "over").length,
     pmSoon: pmRows.filter((p) => p.level === "soon").length,
+    greaseName: grease?.name || null,
+    greaseOver: greaseRows.filter((p) => p.level === "over").length,
+    greaseSoon: greaseRows.filter((p) => p.level === "soon").length,
     tiresAtPull: atPull.length,
     tiresPulledMonth: tires.filter((t) => t.removed_date && t.removed_date >= monthAgo).length,
     partsReorder: parts.filter((p) => p.stock_state === "low" || p.stock_state === "out").length,
