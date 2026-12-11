@@ -6,7 +6,8 @@
      Open defects      Defects → Open: not closed, not repaired
      Waiting on Motive Defects → Waiting on Motive: repaired here
      Work orders open  Work orders: open or in progress
-     PM overdue        PM → Due: level "over" (and "soon" beside it)
+     PM overdue        PM → Due: the 15K service's rows at level "over"
+                       (and "soon" beside it), the one program that page shows
      Tires at pull     on a truck, last tread at or under its pull depth
      Parts to reorder  Inventory → Reorder: stock state low or out
      On the clock      Now: everybody on tw_on_clock
@@ -22,10 +23,11 @@ import { shopCounts, activityRow, SHOP_EVENTS } from "./dashboardRules.js";
 export { shopCounts, activityRow, SHOP_EVENTS };
 
 export async function loadShop() {
-  const [defects, orders, pmDue, tires, wear, settings, parts, onClock] = await Promise.all([
+  const [defects, orders, pmDue, pmPrograms, tires, wear, settings, parts, onClock] = await Promise.all([
     fetchAll("tw_defects", "id,state,safety", "id"),
     fetchAll("tw_work_orders", "id,state,hold_reason,completed_at", "id"),
     fetchAll("tw_pm_due", "vehicle_id,program_id,level", "vehicle_id"),
+    fetchAll("tw_pm_programs", "id,name,active", "id"),
     fetchAll("tw_tires", "id,position,removed_date", "id"),
     fetchAll("tw_tire_wear", "tire_id,last_depth", "tire_id"),
     supabase.from("tw_settings").select("pull_steer_32nds,pull_other_32nds").limit(1)
@@ -34,7 +36,7 @@ export async function loadShop() {
     supabase.from("tw_on_clock").select("id")
       .then(({ data, error }) => { if (error) throw error; return data || []; }),
   ]);
-  return shopCounts({ defects, orders, pmDue, tires, wear, settings, parts, onClock });
+  return shopCounts({ defects, orders, pmDue, pmPrograms, tires, wear, settings, parts, onClock });
 }
 
 export async function recentActivity(limit = 12) {

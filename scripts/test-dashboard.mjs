@@ -21,7 +21,18 @@ const n = shopCounts({
     { state: "done", completed_at: ago(2) }, { state: "done", completed_at: ago(9) },
     { state: "cancelled" },
   ],
-  pmDue: [{ level: "over" }, { level: "over" }, { level: "soon" }, { level: "ok" }],
+  pmPrograms: [
+    { id: "k", name: "15K service", active: true },
+    { id: "g", name: "Chassis lube / grease", active: true },
+    { id: "d", name: "DOT annual inspection", active: true },
+  ],
+  pmDue: [
+    { program_id: "k", level: "over" }, { program_id: "k", level: "over" },
+    { program_id: "k", level: "soon" }, { program_id: "k", level: "ok" },
+    /* PM → Due shows the 15K only: these must not reach the card */
+    { program_id: "g", level: "over" }, { program_id: "g", level: "over" },
+    { program_id: "g", level: "soon" }, { program_id: "d", level: "over" },
+  ],
   tires: [
     { id: "s", position: "1L" }, { id: "s2", position: "1R" }, { id: "d", position: "3RO" },
     { id: "d2", position: "4LI" }, { id: "x", position: "1L" },
@@ -53,7 +64,15 @@ ok("on hold is a live order with a hold reason", n.woHold === 1);
 ok("done this week, not before", n.woDoneWeek === 1);
 
 console.log("\n── PM, tires, parts, clock ──");
-ok("PM over and soon", n.pmOver === 2 && n.pmSoon === 1);
+ok("PM over and soon: the 15K service only, as PM → Due shows",
+  n.pmOver === 2 && n.pmSoon === 1, `${n.pmOver} over, ${n.pmSoon} soon`);
+ok("…and it says which service", n.pmName === "15K service", n.pmName);
+const none = shopCounts({ pmDue: [{ program_id: "g", level: "over" }],
+  pmPrograms: [{ id: "g", name: "Chassis lube / grease" }] });
+ok("no 15K service set up: nothing counted, as the page shows nothing", none.pmOver === 0 && none.pmName === null);
+const off = shopCounts({ pmDue: [{ program_id: "k", level: "over" }],
+  pmPrograms: [{ id: "k", name: "15K service", active: false }] });
+ok("a switched-off 15K is not counted", off.pmOver === 0);
 ok("tires at pull: steer at 6, drive at 4", n.tiresAtPull === 2, n.tiresAtPull);
 ok("pulled in the last 30 days only", n.tiresPulledMonth === 1);
 ok("parts: low and out, the Reorder board's rule", n.partsReorder === 2);
@@ -61,7 +80,9 @@ ok("on the clock", n.onClock === 3);
 
 const d2 = shopCounts({ tires: [{ id: "a", position: "1L" }], wear: [{ tire_id: "a", last_depth: 6 }] });
 ok("pull depths default to 6 steer / 4 other with no settings", d2.tiresAtPull === 1);
-ok("an empty shop is all zeros", Object.values(shopCounts()).every((v) => v === 0));
+{ const { pmName, ...counts } = shopCounts();
+  ok("an empty shop is all zeros, and no PM service named",
+    Object.values(counts).every((v) => v === 0) && pmName === null); }
 
 console.log("\n── activity ──");
 ok("no timecard or punch event is ever asked for",

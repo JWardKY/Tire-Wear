@@ -36,6 +36,15 @@ export function kindOf(name = "") {
   return "";
 }
 
+/* The one service the PM Due page is about: the 15K service, or the
+   first live service if none is called that. The Shop dashboard's PM
+   card counts this same program, so its number matches the page it
+   opens. */
+export function boardProgram(programs = []) {
+  const live = programs.filter((p) => p.active !== false && kindOf(p.name) === "service");
+  return live.find((p) => /15\s?k/i.test(p.name)) || live[0] || null;
+}
+
 /* What the card says was done, as kinds. */
 export function kindsIn({ workTypes = [], text = "" } = {}) {
   const t = String(text || "");
