@@ -3,9 +3,9 @@
    scripts/test-pmfromcard.mjs holds the rules. This holds what only the
    screen can show:
 
-   1. The Due page is the 15K service and nothing else: what is due, what
-      is coming up next, and the units with no 15K on record (which can
-      never come due). A grease that is overdue is not on it.
+   1. The Due page is the 15K service, then the grease: for each, what is
+      due, what is coming up next, and the units with none on record
+      (which can never come due). The DOT annual is not on it.
    2. The odometer is checked against Motive. 283,625 typed on a truck
       Motive reads at 383,425 — DT-873's real slip — stops the save, says
       why, and "Use 383,425" fixes it. Blank saves Motive's number.
@@ -64,13 +64,14 @@ const rows = {
   tw_vehicles: vehicles,
   tw_pm_programs: programs,
   tw_pm_due: [
-    /* DT-873 is 3,831 over on its grease — and that must not be on the
-       page, which is the 15K service now. */
+    /* DT-873 is 3,831 over on its grease: on the grease board, never
+       on the 15K's. The DOT annual is on neither. */
     due("v873", "DT-873", "gr", "Chassis lube / grease", -3831, 375923),
     due("v873", "DT-873", "svc", "15K service", 300, 370000),
     due("v865", "DT-865", "svc", "15K service", 9000, 360000),
     due("v861", "DT-861", "svc", "15K service", 2635, 358000),
     due("v900", "DT-900", "svc", "15K service", null, null),
+    { ...due("v865", "DT-865", "dot", "DOT annual inspection", -10, 1), level: "over" },
   ],
   tw_pm_completions: [{ id: "c0", vehicle_id: "v861", program_id: "gr", done_date: "2026-09-22",
     done_odometer: 373279, done_by: "Sam Testmechanic", hours: 0.5, engine_hours: null, note: null,
@@ -130,10 +131,28 @@ if (!(await pmTab.isVisible().catch(() => false))) {
 await page.getByRole("button", { name: "PM", exact: true }).first().click();
 await page.waitForTimeout(1500);
 
-console.log("── the 15K service and nothing else ──");
-let t = await page.locator("body").innerText();
-ok("an overdue grease is not on the Due page", !/Chassis lube/.test(t),
-  (t.match(/[^\n]*Chassis lube[^\n]*/) || [""])[0]);
+if (process.env.SHOT_DIR) await page.screenshot({ path: `${process.env.SHOT_DIR}/pm-due.png`, fullPage: true });
+console.log("── the 15K service, then the grease ──");
+const board = (name) => page.locator(`[data-board="${name}"]`);
+let t = await board("15K service").innerText();
+const tg = await board("Chassis lube / grease").innerText();
+ok("the 15K board has no grease on it", !/Chassis lube/.test(t), t.slice(0, 300));
+ok("the grease has its own board, under the 15K",
+  /Chassis lube \/ grease: 1 overdue · 0 due soon/.test(tg), tg.slice(0, 300));
+ok("…with DT-873, 3,831 over", /DT-873[\s\S]*3,831 mi over/.test(tg), tg);
+ok("…its own column heading", /Last grease/i.test(tg) && /Last 15K/i.test(t), tg.slice(0, 400));
+ok("the DOT annual is on neither", !/DOT annual/.test(await page.locator("main").innerText()));
+const order = await page.locator("[data-board]").evaluateAll((els) => els.map((e) => e.dataset.board));
+ok("the 15K comes first", order.join(" | ") === "15K service | Chassis lube / grease", order.join(" | "));
+await page.getByPlaceholder("Find a truck").fill("DT-861");
+await page.waitForTimeout(300);
+ok("one search box finds a truck on both boards",
+  !/DT-873/.test(await board("Chassis lube / grease").innerText())
+  && /DT-861/.test(await board("15K service").innerText()),
+  await board("Chassis lube / grease").innerText());
+ok("…there is only the one box", (await page.getByPlaceholder("Find a truck").count()) === 1);
+await page.getByPlaceholder("Find a truck").fill("");
+await page.waitForTimeout(300);
 ok("the header is the 15K", /15K service: 0 overdue · 1 due soon/.test(t),
   (t.match(/[^\n]*overdue[^\n]*/) || [""])[0]);
 ok("…and says what is next after it", /Next up DT-861, 2,635 miles to go/.test(t),
@@ -141,7 +160,7 @@ ok("…and says what is next after it", /Next up DT-861, 2,635 miles to go/.test
 
 /* The card around a table: the innermost div holding both its heading
    and a table. Outer wrappers hold the heading too, and come first. */
-const table = (title) => page.locator("div")
+const table = (title) => board("15K service").locator("div")
   .filter({ has: page.getByText(new RegExp(`^${title} · \\d+$`, "i")) })
   .filter({ has: page.locator("table") }).last().locator("tbody tr");
 const dueRows = (await table("Due now").allInnerTexts()).map((x) => x.replace(/\s+/g, " "));

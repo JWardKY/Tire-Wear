@@ -90,8 +90,8 @@ function badgesFrom(n) {
     "defects:repaired": b(n.waitingMotive),
     work: b(n.woOpen),
     "work:orders": b(n.woOpen),
-    pm: b(n.pmOver, true),
-    "pm:due": b(n.pmOver, true),
+    pm: b(n.pmOver + (n.greaseOver || 0), true),
+    "pm:due": b(n.pmOver + (n.greaseOver || 0), true),
     "tires:fleet": b(n.tiresAtPull, true),
     "inventory:reorder": b(n.partsReorder),
   };

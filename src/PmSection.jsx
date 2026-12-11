@@ -9,7 +9,7 @@ import { TakePhotoDialog, PhotoStrip } from "./ShopPhotos.jsx";
 import * as shop from "./shopData.js";
 import { saySo, sayOffline, tooBig } from "./dbError.js";
 import * as pmOdo from "./pmOdo.js";
-import { kindOf, boardProgram } from "./pmFromCard.js";
+import { kindOf, boardProgram, greaseProgram } from "./pmFromCard.js";
 
 /* ── The PM section ───────────────────────────────────────────────
    A program is a service and how often it is due, by miles or by
@@ -78,6 +78,7 @@ export default function PmSection({ who, tab, onBusy, focus, onClearFocus }) {
   const [err, setErr] = useState(null);
   const [busy, setBusy] = useState(false);
   const [due, setDue] = useState([]);
+  const [greaseDue, setGreaseDue] = useState([]);
   const [programs, setPrograms] = useState([]);
   const [vehicles, setVehicles] = useState([]);
   const [recording, setRecording] = useState(null);
@@ -87,7 +88,13 @@ export default function PmSection({ who, tab, onBusy, focus, onClearFocus }) {
   const reload = useCallback(async () => {
     const [p, v] = await Promise.all([shop.listPrograms(), shop.listVehicles()]);
     const main = boardProgram(p);
-    setDue(main ? await shop.listPmDueFor(main.id) : []);
+    const grease = greaseProgram(p);
+    const [d, g] = await Promise.all([
+      main ? shop.listPmDueFor(main.id) : [],
+      grease ? shop.listPmDueFor(grease.id) : [],
+    ]);
+    setDue(d);
+    setGreaseDue(g);
     setPrograms(p);
     setVehicles(v);
   }, []);
@@ -129,10 +136,12 @@ export default function PmSection({ who, tab, onBusy, focus, onClearFocus }) {
   }, [reload]);
 
   const main = boardProgram(programs);
-  const shown = useMemo(() => {
+  const grease = greaseProgram(programs);
+  const [shown, shownGrease] = useMemo(() => {
     const s = q.trim().toLowerCase();
-    return due.filter((r) => !s || r.truck.toLowerCase().includes(s));
-  }, [due, q]);
+    const f = (rows) => rows.filter((r) => !s || r.truck.toLowerCase().includes(s));
+    return [f(due), f(greaseDue)];
+  }, [due, greaseDue, q]);
 
   if (!ready) return <div style={{ padding: 40, color: C.muted }}>Loading the PM board…</div>;
 
@@ -155,7 +164,17 @@ export default function PmSection({ who, tab, onBusy, focus, onClearFocus }) {
             onErr={setErr}
             onDelete={(r) => run(() => shop.deleteCompletion(r.id))} />
         ) : (
-          <Board {...{ shown, main, q, setQ, busy, setRecording }} />
+          <>
+            <section data-board={main?.name || "none"}>
+              <Board {...{ shown, main, q, setQ, busy, setRecording }} lastLabel="Last 15K" />
+            </section>
+            {grease && (
+              <section data-board={grease.name} style={{ marginTop: 28 }}>
+                <Board shown={shownGrease} main={grease} q={q} busy={busy}
+                  setRecording={setRecording} lastLabel="Last grease" />
+              </section>
+            )}
+          </>
         )}
       </div>
 
@@ -191,12 +210,15 @@ export default function PmSection({ who, tab, onBusy, focus, onClearFocus }) {
   );
 }
 
-/* ── The board is the 15K service ──────────────────────────────────
-   The shop asked for the Due page to be the 15K service and nothing
-   else. Grease, brakes, the annual and the rest are still recorded —
-   from the timecard and from Record a service — and still show on the
-   History tab and in every truck file; they are just not what this page
-   is for.
+/* ── The board is the 15K service, then the grease ───────────────
+   The shop asked for the Due page to be the 15K service, and then for
+   the grease under it: the two services that run on miles every few
+   weeks. Brakes, the annual and the rest are still recorded — from the
+   timecard and from Record a service — and still show on the History
+   tab and in every truck file; they are just not what this page is for.
+
+   Each service is its own board, drawn by the same code: the search box
+   is on the first and finds a truck on both.
 
    One service means the page can show more of it than "what is due":
    every truck with a 15K on record, next one first, so the next three
@@ -204,7 +226,7 @@ export default function PmSection({ who, tab, onBusy, focus, onClearFocus }) {
    And the trucks with no 15K on record at all, because a truck with no
    record can never come due — it is the one this page would otherwise
    never mention. */
-export { boardProgram };
+export { boardProgram, greaseProgram };
 
 /* Due, coming up, and never recorded — the three parts of the page. */
 export function splitBoard(rows = []) {
@@ -216,7 +238,7 @@ export function splitBoard(rows = []) {
   return { due, coming, none };
 }
 
-function DueTable({ title, rows, busy, onRecord }) {
+function DueTable({ title, rows, busy, onRecord, lastLabel = "Last done" }) {
   return (
     <div style={{ background: C.card, border: `1px solid ${C.line}`, borderRadius: 8,
       overflow: "hidden", marginBottom: 16 }}>
@@ -227,7 +249,7 @@ function DueTable({ title, rows, busy, onRecord }) {
         <table style={{ width: "100%", borderCollapse: "collapse", minWidth: 760 }}>
           <thead>
             <tr>
-              {["Truck", "Last 15K", "Odometer", "Next due at", "", "Status", ""].map((h, i) => (
+              {["Truck", lastLabel, "Odometer", "Next due at", "", "Status", ""].map((h, i) => (
                 <th key={i} style={{ ...th, textAlign: i === 2 || i === 3 ? "right" : "left" }}>{h}</th>
               ))}
             </tr>
@@ -263,7 +285,7 @@ function DueTable({ title, rows, busy, onRecord }) {
   );
 }
 
-function Board({ shown, main, q, setQ, busy, setRecording }) {
+function Board({ shown, main, q, setQ, busy, setRecording, lastLabel }) {
   const [showNone, setShowNone] = useState(false);
   const { due, coming, none } = splitBoard(shown);
   const over = due.filter((r) => r.level === "over").length;
@@ -300,14 +322,16 @@ function Board({ shown, main, q, setQ, busy, setRecording }) {
           </div>
         </div>
         <div className="flex flex-wrap items-center" style={{ gap: 8 }}>
-          <input value={q} onChange={(e) => setQ(e.target.value)}
-            placeholder="Find a truck" style={{ ...inp, width: 200 }} />
+          {setQ && (
+            <input value={q} onChange={(e) => setQ(e.target.value)}
+              placeholder="Find a truck" style={{ ...inp, width: 200 }} />
+          )}
           <Btn onClick={() => setRecording({ programIds: [main.id] })}>Record a service</Btn>
         </div>
       </div>
 
       {due.length > 0
-        ? <DueTable title="Due now" rows={due} busy={busy} onRecord={record} />
+        ? <DueTable title="Due now" rows={due} busy={busy} onRecord={record} lastLabel={lastLabel} />
         : (
           <div style={{ background: C.card, border: `1px solid ${C.line}`, borderRadius: 8,
             padding: "16px 18px", marginBottom: 16 }}>
@@ -322,7 +346,7 @@ function Board({ shown, main, q, setQ, busy, setRecording }) {
         )}
 
       {coming.length > 0 && (
-        <DueTable title="Coming up" rows={coming} busy={busy} onRecord={record} />
+        <DueTable title="Coming up" rows={coming} busy={busy} onRecord={record} lastLabel={lastLabel} />
       )}
 
       {none.length > 0 && (

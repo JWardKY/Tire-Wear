@@ -7,7 +7,8 @@
      Waiting on Motive Defects → Waiting on Motive: repaired here
      Work orders open  Work orders: open or in progress
      PM overdue        PM → Due: the 15K service's rows at level "over"
-                       (and "soon" beside it), the one program that page shows
+                       (and "soon" beside it)
+     Grease overdue    PM → Due's second board: the grease, the same way
      Tires at pull     on a truck, last tread at or under its pull depth
      Parts to reorder  Inventory → Reorder: stock state low or out
      On the clock      Now: everybody on tw_on_clock
