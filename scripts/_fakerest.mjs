@@ -168,8 +168,13 @@ export async function fakeRest(ctx, { rows, columns, rpc, after, onWrite } = {})
       /* insert(...).select() asks for the rows back, as PostgREST does
          with Prefer: return=representation. */
       const wantsRows = /return=representation/.test(req.headers()["prefer"] || "");
+      /* .single() asks for one object, not a list, as PostgREST answers
+         Accept: application/vnd.pgrst.object+json. Without this a test
+         would read data.id off an array and pass a bug through. */
+      const one = /vnd\.pgrst\.object/.test(req.headers()["accept"] || "");
       return route.fulfill({ status: method === "DELETE" ? 204 : 201,
-        headers: OK, body: method === "DELETE" ? "" : JSON.stringify(wantsRows ? made : []) });
+        headers: OK, body: method === "DELETE" ? ""
+          : JSON.stringify(wantsRows ? (one ? made[0] ?? null : made) : []) });
     }
 
     let out = (rows[table] ?? []).filter(matches);

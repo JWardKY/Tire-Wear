@@ -9,6 +9,8 @@ import { OrderScreen, VendorScreen, RequestScreen, IssuedScreen } from "./Purcha
 import { parseCSV, guessMapping, planImport } from "./csvImport.js";
 import * as shop from "./shopData.js";
 import { sayOffline } from "./dbError.js";
+import { listVendors } from "./purchasingData.js";
+import { BLANK, checkNewPart, isDuplicate } from "./newPart.js";
 
 /* ── The Inventory section ────────────────────────────────────────
    This app is the system of record for stock now, seeded from a CSV
@@ -61,6 +63,7 @@ export default function InventorySection({ who, tab, onBusy }) {
   const [shopFilter, setShopFilter] = useState("ALL");
   const [moving, setMoving] = useState(null);
   const [opening, setOpening] = useState(null);
+  const [adding, setAdding] = useState(false);
 
   const reload = useCallback(async () => {
     const [p, v] = await Promise.all([parts.listParts(), shop.listVehicles()]);
@@ -147,7 +150,7 @@ export default function InventorySection({ who, tab, onBusy }) {
   return (
     <Body err={err}>
       {rows.length === 0 ? (
-        <Empty />
+        <Empty onAdd={() => setAdding(true)} />
       ) : (
         <>
           <div className="flex flex-wrap items-center justify-between gap-3"
@@ -174,6 +177,7 @@ export default function InventorySection({ who, tab, onBusy }) {
               </select>
               <input value={q} onChange={(e) => setQ(e.target.value)}
                 placeholder="Find a part number or name" style={{ ...inp, width: 240 }} />
+              <Btn onClick={() => setAdding(true)} disabled={busy}>Add a part</Btn>
             </div>
           </div>
 
@@ -257,6 +261,29 @@ export default function InventorySection({ who, tab, onBusy }) {
             setMoving(null);
           }} />
       )}
+      {adding && (
+        <NewPartDialog existing={rows} shops={shops} busy={busy}
+          defaultShop={shopFilter !== "ALL" ? shopFilter : ""}
+          onClose={() => setAdding(false)}
+          onSave={async (fields) => {
+            setBusy(true);
+            try {
+              await parts.addPart(fields, who);
+              await reload();
+              setErr(null);
+              setAdding(false);
+              /* Show the part just added rather than leave it somewhere in
+                 two thousand rows. */
+              setShopFilter("ALL");
+              setQ(fields.num);
+              return null;
+            } catch (e) {
+              return isDuplicate(e)
+                ? `${fields.num} is already in ${fields.shop} — somebody may have just added it.`
+                : (sayOffline(e) || `That did not save — ${e.message || e}`);
+            } finally { setBusy(false); }
+          }} />
+      )}
       {opening && (
         <PartDialog part={opening} busy={busy} who={who}
           onClose={() => setOpening(null)}
@@ -284,7 +311,7 @@ function Body({ err, children }) {
   );
 }
 
-function Empty() {
+function Empty({ onAdd }) {
   return (
     <div style={{ background: C.card, border: `1px solid ${C.line}`, borderRadius: 8, padding: 28 }}>
       <div style={{ fontFamily: FD, fontSize: 22, fontWeight: 700, color: C.green900 }}>
@@ -295,6 +322,7 @@ function Empty() {
         <strong> Import</strong> tab. It reads the column names rather than needing a fixed
         template, shows you exactly what it will do, and waits for you to say yes.
       </p>
+      <div style={{ marginTop: 12 }}><Btn onClick={onAdd}>Add a part</Btn></div>
     </div>
   );
 }
@@ -456,6 +484,114 @@ function PartDialog({ part, busy, onClose, onCount, onSave }) {
       <div className="flex justify-end mt-4" style={{ gap: 8 }}>
         <Btn tone="ghost" onClick={onClose}>Close</Btn>
         <Btn disabled={busy} onClick={() => onSave(f)}>Save details</Btn>
+      </div>
+    </Modal>
+  );
+}
+
+/* ── Adding a part ────────────────────────────────────────────────
+   The rules are in newPart.js. Nothing is written until SAVE, and
+   SAVE stays off until the part number and shop are there. */
+const OTHER = "__other__";
+
+function NewPartDialog({ existing, shops, defaultShop, busy, onClose, onSave }) {
+  const [f, setF] = useState({ ...BLANK, shop: defaultShop || (shops.length === 1 ? shops[0] : "") });
+  const [newShop, setNewShop] = useState(false);
+  const [vendors, setVendors] = useState([]);
+  const [tried, setTried] = useState(false);
+  const [saveErr, setSaveErr] = useState("");
+  const set = (k) => (e) => setF((p) => ({ ...p, [k]: e.target.value }));
+
+  useEffect(() => {
+    listVendors().then((v) => setVendors(v.filter((x) => x.active))).catch(() => {});
+  }, []);
+
+  const c = checkNewPart(f, existing);
+  /* Say what is missing only once somebody has tried, but say a clash
+     with an existing part as soon as it is typed. */
+  const shown = tried ? c.errors : c.errors.filter((e) => /already in/.test(e));
+
+  const save = async () => {
+    setTried(true);
+    if (!c.ok) return;
+    setSaveErr("");
+    const problem = await onSave(c.fields);
+    if (problem) setSaveErr(problem);
+  };
+
+  const num = { ...inp, fontFamily: FM };
+  return (
+    <Modal title="Add a part" sub="A part that is not in the list yet" onClose={onClose} width={680}>
+      <div className="grid gap-3" style={{ gridTemplateColumns: "repeat(auto-fit,minmax(180px,1fr))" }}>
+        <Field label="Part number *">
+          <input value={f.num} onChange={set("num")} autoFocus aria-label="Part number"
+            placeholder="LF-3000" style={{ ...num, textTransform: "uppercase" }} /></Field>
+        <Field label="Description">
+          <input value={f.name} onChange={set("name")} aria-label="Description"
+            placeholder="Oil filter" style={inp} /></Field>
+        <Field label="Shop *">
+          {newShop ? (
+            <input value={f.shop} onChange={set("shop")} aria-label="Shop" autoFocus
+              placeholder="Name of the shop" style={inp} />
+          ) : (
+            <select value={f.shop} aria-label="Shop" style={inp}
+              onChange={(e) => {
+                if (e.target.value === OTHER) { setNewShop(true); setF((p) => ({ ...p, shop: "" })); }
+                else setF((p) => ({ ...p, shop: e.target.value }));
+              }}>
+              <option value="">Pick a shop…</option>
+              {shops.map((s) => <option key={s} value={s}>{s}</option>)}
+              <option value={OTHER}>Another shop…</option>
+            </select>
+          )}
+        </Field>
+        <Field label="Bin">
+          <input value={f.bin} onChange={set("bin")} aria-label="Bin" placeholder="A-12" style={inp} /></Field>
+        <Field label="Category">
+          <input value={f.category} onChange={set("category")} aria-label="Category"
+            placeholder="Filters" style={inp} /></Field>
+        <Field label="Unit">
+          <input value={f.uom} onChange={set("uom")} aria-label="Unit" style={inp} /></Field>
+        <Field label="On the shelf now">
+          <input type="number" min="0" value={f.onHand} onChange={set("onHand")}
+            aria-label="On the shelf now" placeholder="0" style={num} /></Field>
+        <Field label="Reorder at">
+          <input type="number" min="0" value={f.min} onChange={set("min")}
+            aria-label="Reorder at" style={num} /></Field>
+        <Field label="Order up to">
+          <input type="number" min="0" value={f.max} onChange={set("max")}
+            aria-label="Order up to" style={num} /></Field>
+        <Field label="Unit cost">
+          <input type="number" min="0" step="0.01" value={f.cost} onChange={set("cost")}
+            aria-label="Unit cost" placeholder="0.00" style={num} /></Field>
+        {vendors.length > 0 && (
+          <Field label="Vendor">
+            <select value={f.vendorId} onChange={set("vendorId")} aria-label="Vendor" style={inp}>
+              <option value="">None</option>
+              {vendors.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}
+            </select>
+          </Field>
+        )}
+      </div>
+
+      {(shown.length > 0 || saveErr) && (
+        <div role="alert" style={{ marginTop: 12, background: "#FDECEA", border: "1px solid #F5C2BD",
+          color: C.pull, borderRadius: 6, padding: "8px 12px", fontSize: 13.5, lineHeight: 1.5 }}>
+          {[...shown, saveErr].filter(Boolean).map((e) => <div key={e}>{e}</div>)}
+        </div>
+      )}
+      {c.warning && !shown.length && (
+        <div style={{ marginTop: 12, background: "#FFF7E0", border: "1px solid #F0D58A",
+          color: "#7A5600", borderRadius: 6, padding: "8px 12px", fontSize: 13.5 }}>{c.warning}</div>
+      )}
+      <p style={{ fontSize: 12.5, color: C.muted, marginTop: 12, lineHeight: 1.5 }}>
+        What is on the shelf goes in as the part's first movement, so its history says where
+        the count came from. Leave reorder at blank and it stays off the reorder board.
+      </p>
+
+      <div className="flex justify-end mt-4" style={{ gap: 8 }}>
+        <Btn tone="ghost" onClick={onClose}>Cancel</Btn>
+        <Btn disabled={busy || (tried && !c.ok)} onClick={save}>{busy ? "Saving…" : "Save part"}</Btn>
       </div>
     </Modal>
   );
