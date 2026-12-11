@@ -1,25 +1,28 @@
 import React, { useState, useCallback, useEffect, useRef } from "react";
 import AllenLogo from "./AllenLogo.jsx";
 import { C, FB, FD, FM } from "./theme.js";
-import { SECTIONS, findSection } from "./sections.jsx";
+import { SECTIONS, GROUPS, ICONS, findSection, groupOf } from "./sections.jsx";
 import SupervisorGate, { readSupervisor, forgetSupervisor } from "./SupervisorGate.jsx";
+import Icon from "./NavIcons.jsx";
+import { loadShop } from "./dashboardData.js";
 
-/* The frame every section hangs in: the mark, the section tabs, who you
-   are, the active section's own sub-tabs, and the page's title.
+/* The frame every section hangs in.
 
-   One green bar, then a white strip for the sub-tabs, then the page.
-   The bar used to carry two rows of tabs plus a line of description,
-   and the two rows looked like peers — the sub-tabs read as more
-   sections. On white they read as part of the page they belong to.
+   A white bar across the top: the mark, five tabs (Shop, Tires, Parts,
+   Timecard, Supervisor — GROUPS in sections.jsx), then help and who you
+   are. Down the left, the pages inside the tab that is open, each with
+   its count where it has one; the open page's own sub-pages sit under
+   it. Then a breadcrumb, the page's title, and the page.
 
-   The shop's six tabs are on the bar, large enough to hit with gloves.
-   The three office pages sit behind More (see `menu` in sections.jsx)
-   and Help is the ? by the account.
+   Below 900px — an iPad standing up, a phone — there is no room for a
+   menu down the side, so the same items run across the top of the page
+   as a scrolling strip instead.
 
-   Sub-tab state lives here rather than in the section so that moving
-   between sections and back puts you where you left off. */
+   Where you were is remembered on the device, so the iPad that lives on
+   the Now board reopens on the Now board. */
 
-const WIDTH = 1400;   // the same max width every section's body uses
+const NAV_KEY = "tirewear:nav";
+const SIDE = 248;
 
 /* "jacob_campbell@theallen.com" → "Jacob Campbell". The badge is a name
    badge, not a login, so the email is what there is to go on. */
@@ -35,9 +38,7 @@ export function initials(name) {
   return ((parts[0]?.[0] || "") + (parts.length > 1 ? parts[parts.length - 1][0] : "")).toUpperCase() || "?";
 }
 
-/* A menu that closes when you tap anywhere else or press Escape — a
-   dropdown that stays open over the page after you have moved on reads
-   as stuck. */
+/* A menu that closes when you tap anywhere else or press Escape. */
 function useDismiss(open, setOpen) {
   const ref = useRef(null);
   useEffect(() => {
@@ -56,56 +57,95 @@ function useDismiss(open, setOpen) {
   return ref;
 }
 
-const caret = (colour) => (
-  <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true" style={{ flexShrink: 0 }}>
-    <path d="M2 4l4 4 4-4" fill="none" stroke={colour} strokeWidth="2" />
-  </svg>
-);
+function readNav() {
+  try {
+    const v = JSON.parse(localStorage.getItem(NAV_KEY) || "null");
+    if (v && SECTIONS.some((s) => s.key === v.section)) return v;
+  } catch { /* private window, blocked storage: start fresh */ }
+  return null;
+}
 
 const menuBox = {
-  position: "absolute", top: "calc(100% + 6px)", zIndex: 50, minWidth: 200,
+  position: "absolute", top: "calc(100% + 6px)", zIndex: 50, minWidth: 220,
   background: C.card, border: `1px solid ${C.line}`, borderRadius: 6,
   boxShadow: "0 8px 24px rgba(12,42,27,0.18)", padding: 6,
   display: "flex", flexDirection: "column",
 };
 
-const menuItem = (active) => ({
-  textAlign: "left", background: active ? C.paper : "transparent",
-  border: "none", borderRadius: 4, padding: "12px 14px", minHeight: 48, cursor: "pointer",
-  fontFamily: FD, fontSize: 16, fontWeight: active ? 700 : 600, letterSpacing: "0.05em",
-  textTransform: "uppercase", color: active ? C.green900 : C.ink,
-});
+const menuItem = {
+  textAlign: "left", background: "transparent", border: "none", borderRadius: 4,
+  padding: "12px 14px", minHeight: 48, cursor: "pointer", fontFamily: FB,
+  fontSize: 15, fontWeight: 600, color: C.ink,
+};
+
+/* The count beside a page in the left menu. Red where the number is a
+   problem, plain where it is a size. */
+function badgesFrom(n) {
+  if (!n) return {};
+  const b = (v, red) => (v ? { v, red: !!red } : null);
+  return {
+    now: n.onClock ? { v: `${n.onClock} on` } : null,
+    defects: b(n.openDefects, true),
+    "defects:open": b(n.openDefects, true),
+    "defects:repaired": b(n.waitingMotive),
+    work: b(n.woOpen),
+    "work:orders": b(n.woOpen),
+    pm: b(n.pmOver, true),
+    "pm:due": b(n.pmOver, true),
+    "tires:fleet": b(n.tiresAtPull, true),
+    "inventory:reorder": b(n.partsReorder),
+  };
+}
 
 export default function AppShell({ who, onSwitchUser }) {
-  const [sectionKey, setSectionKey] = useState(SECTIONS[0].key);
-  const [subTabs, setSubTabs] = useState({});
+  const saved = useRef(readNav()).current;
+  const [sectionKey, setSectionKey] = useState(saved?.section || "dashboard");
+  const [subTabs, setSubTabs] = useState(saved?.subs || {});
+  /* The tab Help was opened from, so the menu down the side stays put. */
+  const [lastGroup, setLastGroup] = useState(groupOf(saved?.section || "dashboard"));
   const [busy, setBusy] = useState(false);
-  /* Supervisor is the only section the shop floor does not open.
-     Everything else is theirs to use without a password in the way. */
+  const [counts, setCounts] = useState(null);
+  /* Supervisor is the only section the shop floor does not open. */
   const [supervisor, setSupervisor] = useState(() => readSupervisor());
 
-  /* A number on the Now board is a question — "sixty-four open defects"
-     wants to be "which ones". `go` is how one screen hands the answer to
-     another: the section, the sub-tab, and optionally a focus the target
-     understands (Defects knows "unsafe" and "stale").
-
-     The focus is remembered against the section it was aimed at and
-     cleared the moment somebody navigates by hand, so a filter arrived
-     at by tapping a tile never quietly outlives the tap. */
+  /* A number on one screen is a question another screen answers. `go`
+     hands over the section, the sub-tab, and optionally a focus the
+     target understands. The focus is cleared the moment somebody
+     navigates by hand, so a filter arrived at by a tap never quietly
+     outlives the tap. */
   const [focus, setFocus] = useState(null);      // { section, what }
-
-  const [moreOpen, setMoreOpen] = useState(false);
   const [meOpen, setMeOpen] = useState(false);
-  const moreRef = useDismiss(moreOpen, setMoreOpen);
   const meRef = useDismiss(meOpen, setMeOpen);
 
   const section = findSection(sectionKey);
   const Body = section.Component;
   const tab = subTabs[section.key] || section.subTabs?.[0]?.[0] || null;
-  const setTab = (t) => { setFocus(null); setSubTabs((p) => ({ ...p, [section.key]: t })); };
+  const groupKey = groupOf(section.key, lastGroup);
+  const group = GROUPS.find((g) => g.key === groupKey) || GROUPS[0];
 
-  const open = (key) => {
-    setFocus(null); setSectionKey(key); setMoreOpen(false); setMeOpen(false);
+  useEffect(() => {
+    if (section.key !== "help") setLastGroup(groupOf(section.key));
+    try { localStorage.setItem(NAV_KEY, JSON.stringify({ section: section.key, subs: subTabs })); }
+    catch { /* storage refused: the app still works, it just will not remember */ }
+  }, [section.key, subTabs]);
+
+  /* The menu's counts: on arrival, on every page change, and each
+     minute. Allowed to fail — a menu without numbers is still a menu. */
+  const refresh = useCallback(() => { loadShop().then(setCounts).catch(() => {}); }, []);
+  useEffect(() => { refresh(); }, [refresh, sectionKey]);
+  useEffect(() => {
+    const t = setInterval(refresh, 60000);
+    return () => clearInterval(t);
+  }, [refresh]);
+
+  const open = (key, sub) => {
+    setFocus(null); setMeOpen(false); setSectionKey(key);
+    if (sub) setSubTabs((p) => ({ ...p, [key]: sub }));
+    window.scrollTo({ top: 0 });
+  };
+  const openGroup = (g) => {
+    const first = g.sections[0];
+    open(first);
   };
 
   const go = useCallback((key, t, what) => {
@@ -114,226 +154,244 @@ export default function AppShell({ who, onSwitchUser }) {
     setFocus(what ? { section: key, what } : null);
     window.scrollTo({ top: 0, behavior: "smooth" });
   }, []);
-
-  const barTabs = SECTIONS.filter((s) => !s.menu);
-  const moreTabs = SECTIONS.filter((s) => s.menu === "more");
-  const helpSection = SECTIONS.find((s) => s.menu === "help");
-  const inMore = section.menu === "more";
+  const clearFocus = useCallback(() => setFocus(null), []);
 
   const name = displayName(who);
   const locked = section.supervisor && !supervisor;
-  const showSubTabs = section.subTabs && !locked;
+  const badges = badgesFrom(counts);
 
-  /* The page's own title. With sub-tabs it is the sub-tab, under the
-     section's name as an eyebrow; without, the section itself. */
   const subLabel = section.subTabs?.find(([k]) => k === tab)?.[1];
-  const title = showSubTabs && subLabel ? subLabel : section.label;
-  // No eyebrow when it would only repeat the title ("Work orders" over "Work orders").
-  const eyebrow = showSubTabs && subLabel && subLabel !== section.label ? section.label : null;
+  const title = !locked && subLabel ? subLabel : section.label;
   const blurb = typeof section.blurb === "function" ? section.blurb(tab) : section.blurb;
 
-  const barTab = (s, className) => {
-    const active = s.key === section.key;
+  /* The breadcrumb: tab, page, sub-page, without saying a name twice
+     ("Tires / Tires / Fleet" or "Work orders / Work orders"). */
+  const crumbs = [];
+  const push = (c) => { if (c && crumbs[crumbs.length - 1] !== c) crumbs.push(c); };
+  push(section.key === "help" ? "Help" : group.label);
+  push(section.label);
+  if (!locked) push(subLabel);
+
+  /* The left menu's items for the open tab. A tab of one section lists
+     that section's pages; Shop lists its sections, with the open one's
+     pages under it. */
+  const items = [];
+  const single = group.sections.length === 1 ? findSection(group.sections[0]) : null;
+  if (single && single.subTabs && !(single.supervisor && !supervisor)) {
+    single.subTabs.forEach(([k, label]) => items.push({
+      id: `${single.key}:${k}`, label, depth: 0,
+      active: section.key === single.key && tab === k,
+      onClick: () => open(single.key, k),
+    }));
+  } else {
+    group.sections.map(findSection).forEach((s) => {
+      const here = section.key === s.key;
+      items.push({
+        id: s.key, label: s.label, depth: 0,
+        active: here && (!s.subTabs || locked), parent: here && s.subTabs && !locked,
+        locked: s.supervisor && !supervisor,
+        onClick: () => open(s.key),
+      });
+      if (here && s.subTabs && !(s.supervisor && !supervisor)) {
+        s.subTabs.forEach(([k, label]) => items.push({
+          id: `${s.key}:${k}`, label, depth: 1, active: tab === k,
+          onClick: () => open(s.key, k),
+        }));
+      }
+    });
+  }
+
+  const sideItem = (it) => {
+    const badge = badges[it.id];
     return (
-      <button key={s.key} onClick={() => open(s.key)} className={className}
-        aria-current={active ? "page" : undefined}
+      <button key={it.id} type="button" onClick={it.onClick}
+        aria-current={it.active ? "page" : undefined}
+        title={badge ? `${it.label} — ${badge.v}` : undefined}
+        className={`side-item${it.active ? " on" : ""}`}
         style={{
-          fontFamily: FD, fontSize: 17, fontWeight: 700, letterSpacing: "0.05em",
-          textTransform: "uppercase", padding: "0 13px", minHeight: 52,
-          background: "transparent", color: active ? C.yellowHi : "#E9F0EB",
-          border: "none", borderBottom: `4px solid ${active ? C.yellow : "transparent"}`,
-          borderTop: "4px solid transparent", cursor: "pointer",
+          display: "flex", alignItems: "center", gap: 12, width: "100%", textAlign: "left",
+          minHeight: it.depth ? 44 : 48, padding: it.depth ? "8px 14px 8px 44px" : "10px 14px 10px 18px",
+          background: it.active ? "#E6EEE9" : "transparent", border: "none", cursor: "pointer",
+          fontFamily: FB, fontSize: it.depth ? 15 : 16, position: "relative",
+          fontWeight: it.active || it.parent ? 700 : 500,
+          color: it.active || it.parent ? C.green700 : "#2B3A48",
         }}>
-        {s.label}
+        <Icon name={ICONS[it.id] || "list"} size={it.depth ? 17 : 20} />
+        <span style={{ flex: 1 }}>{it.label}</span>
+        {it.locked && <Icon name="lock" size={15} style={{ color: C.muted }} />}
+        {/* Hidden from the button's name, so it is "Defects", not
+            "Defects 2"; the count is in the title instead. */}
+        {badge && (
+          <span aria-hidden="true" style={{ fontFamily: FB, fontSize: 12.5, fontWeight: 600, borderRadius: 10,
+            padding: "1px 8px", background: badge.red ? "#FDECEA" : "#fff",
+            border: `1px solid ${badge.red ? "#F5C2BD" : C.line}`,
+            color: badge.red ? C.pull : C.muted }}>{badge.v}</span>
+        )}
+        {it.active && <span aria-hidden="true" style={{ position: "absolute", right: 0, top: "50%",
+          transform: "translateY(-50%)", borderTop: "7px solid transparent",
+          borderBottom: "7px solid transparent", borderRight: `7px solid ${C.yellow}` }} />}
       </button>
     );
   };
 
-  const ghostRound = {
-    background: "transparent", border: `1px solid ${C.green600}`, color: "#E9F0EB",
-    cursor: "pointer",
+  const stripItem = (it) => {
+    const badge = badges[it.id];
+    return (
+      <button key={it.id} type="button" onClick={it.onClick}
+        aria-current={it.active ? "page" : undefined}
+        title={badge ? `${it.label} — ${badge.v}` : undefined}
+        style={{
+          display: "flex", alignItems: "center", gap: 7, whiteSpace: "nowrap",
+          minHeight: 44, padding: "0 13px", borderRadius: 22, cursor: "pointer",
+          fontFamily: FB, fontSize: 15, fontWeight: it.active || it.parent ? 700 : 500,
+          border: `1px solid ${it.active ? C.green700 : C.line}`,
+          background: it.active ? C.green700 : it.parent ? "#E6EEE9" : "#fff",
+          color: it.active ? "#fff" : it.parent ? C.green700 : C.ink,
+        }}>
+        <Icon name={ICONS[it.id] || "list"} size={17} />
+        {it.label}
+        {badge && <span aria-hidden="true" style={{ fontSize: 12.5, fontWeight: 700,
+          color: it.active ? "#fff" : badge.red ? C.pull : C.muted }}>{badge.v}</span>}
+      </button>
+    );
   };
 
   return (
     <div style={{ fontFamily: FB, background: C.paper, minHeight: "100vh", color: C.ink }}>
-      {/* The chrome drops out when a mechanic prints their timecard. */}
-      <div className="no-print">
-        <div style={{ background: C.green900, borderBottom: `3px solid ${C.yellow}` }}>
-          <div className="mx-auto w-full flex flex-wrap items-stretch"
-            style={{ maxWidth: WIDTH, padding: "0 16px", columnGap: 20, rowGap: 0 }}>
-            <div className="flex items-center" style={{ gap: 12, minHeight: 64 }}>
-              <span style={{ color: C.yellow }}>
-                <AllenLogo variant="compact" height={36} />
-              </span>
-              <span className="wide-only" style={{ fontFamily: FD, fontSize: 13, letterSpacing: "0.2em",
-                color: C.yellow, fontWeight: 700, textTransform: "uppercase" }}>
-                Haul Division
-              </span>
-            </div>
+      {/* ── The bar across the top ─────────────────────────────── */}
+      <header className="no-print shell-top" style={{ background: "#fff", borderBottom: `1px solid ${C.line}`,
+        position: "sticky", top: 0, zIndex: 40 }}>
+        <div style={{ display: "flex", alignItems: "stretch", minHeight: 64, padding: "0 16px", gap: 8 }}>
+          <button type="button" onClick={() => openGroup(GROUPS[0])} title="Shop dashboard"
+            style={{ display: "flex", alignItems: "center", gap: 12, background: "none", border: "none",
+              cursor: "pointer", padding: "0 18px 0 0", marginRight: 4,
+              borderRight: `1px solid ${C.line}`, alignSelf: "center", height: 42 }}>
+            <span style={{ color: C.green700 }}><AllenLogo variant="compact" height={34} /></span>
+            <span className="wide-only" style={{ fontFamily: FD, fontSize: 15, fontWeight: 700,
+              letterSpacing: "0.12em", textTransform: "uppercase", color: C.green700 }}>
+              Haul Division
+            </span>
+          </button>
 
-            {/* Below 1024px the tabs drop under the logo row (shell-nav in
-                index.css) so the ? and the badge stay up beside the mark. */}
-            <nav aria-label="Sections" className="shell-nav flex flex-wrap items-stretch" style={{ flex: "1 1 auto" }}>
-              {barTabs.map((s) => barTab(s))}
-              {/* On a screen wide enough for all of them, the office pages
-                  are ordinary tabs and More is not drawn — a menu hiding
-                  three pages is only worth its extra tap where the room
-                  is not there. Both are always rendered; index.css picks
-                  one by width. */}
-              {moreTabs.map((s) => barTab(s, "office-inline"))}
-
-              <div ref={moreRef} className="office-more" style={{ position: "relative", display: "flex", alignItems: "center", marginLeft: 6 }}>
-                <button onClick={() => { setMoreOpen((v) => !v); setMeOpen(false); }}
-                  aria-haspopup="menu" aria-expanded={moreOpen}
+          <nav aria-label="Sections" className="top-tabs" style={{ display: "flex", alignItems: "stretch",
+            overflowX: "auto", flex: "1 1 auto", minWidth: 0 }}>
+            {GROUPS.map((g) => {
+              const on = section.key !== "help" && g.key === groupKey;
+              return (
+                <button key={g.key} type="button" onClick={() => openGroup(g)}
+                  aria-current={on ? "page" : undefined}
                   style={{
-                    ...ghostRound, display: "flex", alignItems: "center", gap: 6,
-                    fontFamily: FD, fontSize: 16, fontWeight: 600, letterSpacing: "0.05em",
-                    textTransform: "uppercase", padding: "0 12px", minHeight: 44, borderRadius: 4,
-                    background: inMore ? C.green800 : "transparent",
-                    color: inMore ? C.yellowHi : "#E9F0EB",
-                    borderColor: inMore ? C.yellow : C.green600,
+                    padding: "0 16px", minHeight: 64, background: "none", border: "none",
+                    borderBottom: `3px solid ${on ? C.green700 : "transparent"}`,
+                    borderTop: "3px solid transparent", cursor: "pointer", whiteSpace: "nowrap",
+                    fontFamily: FB, fontSize: 17, fontWeight: on ? 700 : 500,
+                    color: on ? C.green700 : "#334155",
                   }}>
-                  More {caret(C.yellow)}
+                  {g.label}
                 </button>
-                {moreOpen && (
-                  <div role="menu" style={{ ...menuBox, left: 0 }}>
-                    {moreTabs.map((s) => (
-                      <button key={s.key} role="menuitem" onClick={() => open(s.key)}
-                        aria-current={s.key === section.key ? "page" : undefined}
-                        style={menuItem(s.key === section.key)}>
-                        {s.label}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </nav>
+              );
+            })}
+          </nav>
 
-            <div className="flex items-center" style={{ gap: 10, minHeight: 64, marginLeft: "auto" }}>
-              {busy && (
-                <span style={{ fontFamily: FM, fontSize: 11, color: C.yellow }}>Saving…</span>
-              )}
-              {helpSection && (
-                <button onClick={() => open(helpSection.key)} aria-label="Help" title="Help"
-                  aria-current={section.key === helpSection.key ? "page" : undefined}
-                  style={{
-                    ...ghostRound, width: 44, height: 44, borderRadius: "50%",
-                    fontFamily: FD, fontSize: 17, fontWeight: 700,
-                    background: section.key === helpSection.key ? C.green800 : "transparent",
-                    borderColor: section.key === helpSection.key ? C.yellow : C.green600,
-                  }}>
-                  ?
-                </button>
-              )}
+          <div style={{ display: "flex", alignItems: "center", gap: 10, marginLeft: "auto" }}>
+            {busy && <span style={{ fontFamily: FM, fontSize: 11, color: C.green700 }}>Saving…</span>}
+            <button type="button" onClick={() => open("help")} aria-label="Help" title="Help"
+              aria-current={section.key === "help" ? "page" : undefined}
+              style={{ width: 44, height: 44, borderRadius: "50%", display: "grid", placeItems: "center",
+                cursor: "pointer", border: `1px solid ${section.key === "help" ? C.green700 : "transparent"}`,
+                background: section.key === "help" ? "#E6EEE9" : "transparent", color: C.muted }}>
+              <Icon name="help" size={22} />
+            </button>
 
-              <div ref={meRef} style={{ position: "relative" }}>
-                <button onClick={() => { setMeOpen((v) => !v); setMoreOpen(false); }}
-                  aria-haspopup="menu" aria-expanded={meOpen}
-                  aria-label={name ? `Signed in as ${name}` : "Who is using this"}
-                  style={{
-                    display: "flex", alignItems: "center", gap: 9, cursor: "pointer",
-                    background: C.green800, border: "1px solid #2E5A41", borderRadius: 24,
-                    padding: "6px 12px 6px 6px", minHeight: 44, color: "#E9F0EB",
-                    fontFamily: FB, fontSize: 14, fontWeight: 600,
-                  }}>
-                  <span aria-hidden="true" style={{
-                    width: 30, height: 30, borderRadius: "50%", background: C.yellow,
-                    color: C.green900, display: "flex", alignItems: "center",
-                    justifyContent: "center", fontFamily: FD, fontWeight: 800, fontSize: 14,
-                  }}>
-                    {initials(name)}
-                  </span>
-                  <span className="wide-only">{name || "Not set"}</span>
-                  {caret(C.onDark)}
-                </button>
-                {meOpen && (
-                  <div role="menu" style={{ ...menuBox, right: 0, minWidth: 240 }}>
-                    {who && (
-                      <div style={{ padding: "8px 12px 10px", borderBottom: `1px solid ${C.lineSoft}`,
-                        marginBottom: 4 }}>
-                        <div style={{ fontWeight: 600, fontSize: 14 }}>{name}</div>
-                        <div style={{ fontFamily: FM, fontSize: 11.5, color: C.muted }}>{who}</div>
-                      </div>
-                    )}
-                    {supervisor && (
-                      <button role="menuitem"
-                        onClick={() => { forgetSupervisor(); setSupervisor(null); setMeOpen(false); }}
-                        title={`Signed in as ${supervisor.name} for the supervisor tab`}
-                        style={menuItem(false)}>
-                        Lock {supervisor.name.split(" ")[0]}
-                      </button>
-                    )}
-                    <button role="menuitem" onClick={() => { setMeOpen(false); onSwitchUser(); }}
-                      style={menuItem(false)}>
-                      Switch user
+            <div ref={meRef} style={{ position: "relative" }}>
+              <button type="button" onClick={() => setMeOpen((v) => !v)}
+                aria-haspopup="menu" aria-expanded={meOpen}
+                aria-label={name ? `Signed in as ${name}` : "Who is using this"}
+                title={name || "Who is using this"}
+                style={{ width: 44, height: 44, borderRadius: "50%", border: "none", cursor: "pointer",
+                  background: C.green700, color: "#fff", fontFamily: FB, fontWeight: 700, fontSize: 15 }}>
+                {initials(name)}
+              </button>
+              {meOpen && (
+                <div role="menu" style={{ ...menuBox, right: 0 }}>
+                  {who && (
+                    <div style={{ padding: "8px 12px 10px", borderBottom: `1px solid ${C.lineSoft}`, marginBottom: 4 }}>
+                      <div style={{ fontWeight: 600, fontSize: 14 }}>{name}</div>
+                      <div style={{ fontFamily: FM, fontSize: 11.5, color: C.muted }}>{who}</div>
+                    </div>
+                  )}
+                  {supervisor && (
+                    <button role="menuitem" type="button"
+                      onClick={() => { forgetSupervisor(); setSupervisor(null); setMeOpen(false); }}
+                      title={`Signed in as ${supervisor.name} for the supervisor tab`}
+                      style={menuItem}>
+                      Lock {supervisor.name.split(" ")[0]}
                     </button>
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* Sub-tabs of a locked section are not shown: offering six
-            tabs that all land on the same PIN prompt is noise. */}
-        {showSubTabs && (
-          <div style={{ background: C.card, borderBottom: `1px solid ${C.line}` }}>
-            <nav aria-label={section.label}
-              className="mx-auto w-full flex items-stretch"
-              style={{ maxWidth: WIDTH, padding: "0 16px", gap: 2, overflowX: "auto" }}>
-              {section.subTabs.map(([k, label]) => {
-                const active = k === tab;
-                return (
-                  <button key={k} onClick={() => setTab(k)}
-                    aria-current={active ? "page" : undefined}
-                    style={{
-                      fontFamily: FD, fontSize: 16, fontWeight: active ? 700 : 600,
-                      letterSpacing: "0.06em", textTransform: "uppercase", whiteSpace: "nowrap",
-                      padding: "0 15px", minHeight: 48, background: "transparent",
-                      color: active ? C.green900 : C.muted, border: "none",
-                      borderBottom: `3px solid ${active ? C.green700 : "transparent"}`,
-                      borderTop: "3px solid transparent", cursor: "pointer",
-                    }}>
-                    {label}
+                  )}
+                  <button role="menuitem" type="button" onClick={() => { setMeOpen(false); onSwitchUser(); }}
+                    style={menuItem}>
+                    Switch user
                   </button>
-                );
-              })}
-            </nav>
-          </div>
-        )}
-
-        <div className="mx-auto w-full" style={{ maxWidth: WIDTH, padding: "22px 16px 0" }}>
-          {eyebrow && (
-            <div style={{ fontFamily: FD, fontSize: 13, fontWeight: 700, letterSpacing: "0.14em",
-              textTransform: "uppercase", color: C.green700, marginBottom: 2 }}>
-              {eyebrow}
+                </div>
+              )}
             </div>
-          )}
-          <h1 style={{ margin: 0, fontFamily: FD, fontSize: 30, fontWeight: 700,
-            color: C.green900, lineHeight: 1.05 }}>
-            {title}
-          </h1>
-          {blurb && (
-            <p style={{ margin: "5px 0 0", fontSize: 14, color: C.muted }}>{blurb}</p>
-          )}
+          </div>
         </div>
-      </div>
+      </header>
 
-      {locked ? (
-        /* In the same column as every section, under the page title. */
-        <div className="mx-auto w-full" style={{ maxWidth: WIDTH, padding: "20px 16px 60px" }}>
-          <SupervisorGate what={section.label}
-            onIn={(u) => setSupervisor(u)} />
-        </div>
-      ) : (
-        /* A supervisor-gated section is told who unlocked it, so a
-           deletion is attributed to the person who authorised it and
-           not to whichever badge the tablet happens to carry. */
-        <Body who={who} tab={tab} onBusy={setBusy} supervisor={supervisor}
-          go={go}
-          focus={focus?.section === section.key ? focus.what : null}
-          onClearFocus={() => setFocus(null)} />
-      )}
+      <div style={{ display: "flex", alignItems: "stretch" }}>
+        {/* ── The menu down the left ─────────────────────────────── */}
+        <aside className="no-print side-rail" aria-label={`${group.label} pages`}
+          style={{ width: SIDE, flex: "none", background: "#F6F8FA", borderRight: `1px solid ${C.line}`,
+            padding: "8px 0", position: "sticky", top: 65, alignSelf: "flex-start",
+            height: "calc(100vh - 65px)", overflowY: "auto" }}>
+          {items.map(sideItem)}
+        </aside>
+
+        <main style={{ flex: 1, minWidth: 0 }}>
+          {/* The same centred column every page's body sits in, so the
+              title lines up over the page on a wide screen. */}
+          <div className="no-print page-head mx-auto w-full" style={{ maxWidth: 1400, padding: "0 16px" }}>
+            {/* The same items across the top, where there is no room down the side. */}
+            <nav aria-label={`${group.label} pages`} className="side-strip"
+              style={{ display: "flex", gap: 6, overflowX: "auto", padding: "10px 0 2px" }}>
+              {items.map(stripItem)}
+            </nav>
+
+            <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "14px 0 12px",
+              borderBottom: "1px dashed #C6CFD9", fontSize: 16, fontWeight: 700, flexWrap: "wrap" }}
+              aria-label="You are here">
+              <Icon name={ICONS[section.key] || "list"} size={18} style={{ color: C.green700 }} />
+              {crumbs.map((c, i) => (
+                <React.Fragment key={c}>
+                  {i > 0 && <span style={{ color: C.muted, fontWeight: 400 }}>/</span>}
+                  <span>{c}</span>
+                </React.Fragment>
+              ))}
+            </div>
+
+            <h1 style={{ margin: "16px 0 0", fontFamily: FB, fontSize: 30, fontWeight: 500,
+              color: "#3A4A58", lineHeight: 1.15 }}>
+              {title}
+            </h1>
+            {blurb && <p style={{ margin: "4px 0 0", fontSize: 14, color: C.muted }}>{blurb}</p>}
+            <div style={{ borderBottom: `1px solid ${C.line}`, marginTop: 12 }} />
+          </div>
+
+          {locked ? (
+            <div className="mx-auto w-full" style={{ maxWidth: 1400, padding: "20px 16px 60px" }}>
+              <SupervisorGate what={section.label} onIn={(u) => setSupervisor(u)} />
+            </div>
+          ) : (
+            /* A supervisor-gated section is told who unlocked it, so a
+               deletion is attributed to the person who authorised it. */
+            <Body who={who} tab={tab} onBusy={setBusy} supervisor={supervisor}
+              go={go}
+              focus={focus?.section === section.key ? focus.what : null}
+              onClearFocus={clearFocus} />
+          )}
+        </main>
+      </div>
     </div>
   );
 }

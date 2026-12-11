@@ -15,6 +15,7 @@
 */
 import { chromium } from "playwright-core";
 import { fakeRest, CHROME } from "./_fakerest.mjs";
+import { openPage } from "./_nav.mjs";
 
 const URL_ = process.env.APP_URL || "http://localhost:4173/";
 
@@ -114,7 +115,9 @@ page.on("response", (r) => {
 });
 
 await page.goto(URL_, { waitUntil: "domcontentloaded" });
-await page.waitForTimeout(2500);
+await page.waitForTimeout(1500);
+/* The app opens on the Shop dashboard; the board is Now. */
+await openPage(page, "Now", null, { wait: 1500 });
 let t = await page.locator("body").innerText();
 
 console.log("── the cards ──");
@@ -135,8 +138,7 @@ ok("the board counts major defects", /UNITS WITH A MAJOR DEFECT/i.test(t));
 ok("nothing on the board says out of service", !/out of service/i.test(t));
 
 console.log("\n── the defect board ──");
-await page.getByRole("button", { name: "Defects", exact: true }).first().click();
-await page.waitForTimeout(1500);
+await openPage(page, "Defects", null, { wait: 1500 });
 const dt = await page.locator("body").innerText();
 ok("the major write-up is badged as one", /Major defect/i.test(dt));
 ok("the defect board never says out of service", !/out of service/i.test(dt),
@@ -145,8 +147,7 @@ ok("the defect board never says out of service", !/out of service/i.test(dt),
    same bit, so a synced fault used to carry two saying the same thing. */
 ok("and not twice", (dt.match(/\bMajor\b/g) || []).length <= 2,
   `${(dt.match(/\bMajor\b/g) || []).length} the word Major`);
-await page.getByRole("button", { name: "Now", exact: true }).first().click();
-await page.waitForTimeout(1500);
+await openPage(page, "Now", null, { wait: 1500 });
 
 console.log("\n── opening Dylan Barnes ──");
 await page.getByText("Dylan Barnes").first().click();

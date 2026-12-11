@@ -21,6 +21,7 @@
 */
 const { chromium } = await import("playwright-core");
 const { fakeRest, CHROME } = await import("./_fakerest.mjs");
+const { openPage } = await import("./_nav.mjs");
 
 const URL_ = process.env.APP_URL || "http://localhost:4173/";
 const REPORT = process.argv.includes("--report");
@@ -348,8 +349,8 @@ function measure() {
      skipped the shared 1400px column sat against the window's edge while
      its title sat in the column — on a wide screen it looked broken. */
   let left = 0;
-  const h1 = document.querySelector(".no-print h1");
-  const root = document.querySelector(".no-print")?.nextElementSibling;
+  const h1 = document.querySelector(".page-head h1");
+  const root = document.querySelector(".page-head")?.nextElementSibling;
   if (h1 && root) {
     const edge = h1.getBoundingClientRect().left;
     let min = Infinity;
@@ -362,13 +363,9 @@ function measure() {
   return { scroll: document.documentElement.scrollWidth - W, wide, taps, zoom, left, squashed };
 }
 
-async function openSection(page, name) {
-  if (name === "Help") return page.getByRole("button", { name: "Help", exact: true }).click();
-  const tab = page.getByRole("button", { name, exact: true }).first();
-  if (await tab.isVisible()) return tab.click();
-  await page.getByRole("button", { name: "More", exact: true }).click();
-  await page.getByRole("menuitem", { name, exact: true }).click();
-}
+/* The tab across the top, then the page in the left menu (or the strip
+   that replaces it on an iPad standing up). */
+const openSection = (page, name) => openPage(page, name, null, { wait: 300 });
 
 const totals = { wide: 0, taps: 0, zoom: 0, left: 0 };
 for (const [sizeName, w, h] of [...SIZES, DESKTOP]) {
@@ -393,9 +390,8 @@ for (const [sizeName, w, h] of [...SIZES, DESKTOP]) {
     await page.waitForTimeout(700);
     for (const sub of subs || [null]) {
       if (sub) {
-        await page.getByRole("navigation", { name: section })
-          .getByRole("button", { name: sub, exact: true }).click();
-        await page.waitForTimeout(700);
+        await openPage(page, section, sub, { wait: 300 });
+        await page.waitForTimeout(400);
       }
       const where = sub ? `${section} › ${sub}` : section;
       const m = await page.evaluate(measure);

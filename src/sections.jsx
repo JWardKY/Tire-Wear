@@ -8,6 +8,7 @@ import TruckFileSection from "./TruckFileSection.jsx";
 import WorkSection from "./WorkSection.jsx";
 import SupervisorSection from "./SupervisorSection.jsx";
 import HelpSection from "./HelpSection.jsx";
+import DashboardSection from "./DashboardSection.jsx";
 
 /* The shop system is a list of sections. Adding one is a row here plus a
    component — the shell renders the nav, owns which section is showing,
@@ -24,16 +25,23 @@ import HelpSection from "./HelpSection.jsx";
    hitting a PIN prompt was a surprise. Everything gated now lives under
    Supervisor, at the end, where it announces itself.
 
-   `menu` says where a section sits in the header. Unset: a tab on the
-   bar, big enough to hit with gloves on. "more": behind the More
-   button — the office pages, which the floor opens rarely and which
-   made the bar ten tabs wide. "help": the round ? beside the account.
+   Which top tab a section sits under is GROUPS, below. `menu` is left
+   from the old header (a tab, behind More, or the ?) and only "help"
+   still means anything: Help is the ? by the account, under no tab.
 
    `blurb` is the line under the page title, so the page says what you
    are looking at. It may be a function of the sub-tab where one line
    cannot cover the section honestly. */
 
 export const SECTIONS = [
+  {
+    /* The Shop tab's home page: one card per queue, each a door into the
+       page that holds it, and what has been done lately. */
+    key: "dashboard",
+    label: "Dashboard",
+    blurb: "What needs doing in the shop, and what has been done lately",
+    Component: DashboardSection,
+  },
   {
     key: "now",
     label: "Now",
@@ -157,3 +165,39 @@ export const SECTIONS = [
 
 export const findSection = (key) =>
   SECTIONS.find((s) => s.key === key) || SECTIONS[0];
+
+/* ── The top tabs ─────────────────────────────────────────────────
+   The header carries five tabs; the left menu carries the pages inside
+   the one that is open. Shop holds the pages the floor works from all
+   day. The other four are one section each, and their left menu lists
+   that section's own pages. Help is the ? by the account, not a tab. */
+export const GROUPS = [
+  { key: "shop", label: "Shop", sections: ["dashboard", "now", "defects", "work", "pm", "truck"] },
+  { key: "tires", label: "Tires", sections: ["tires"] },
+  { key: "parts", label: "Parts", sections: ["inventory"] },
+  { key: "timecard", label: "Timecard", sections: ["timecard"] },
+  { key: "supervisor", label: "Supervisor", sections: ["supervisor"] },
+];
+
+/* Help belongs to no tab; it opens under whichever was open. */
+export const groupOf = (sectionKey, fallback = "shop") =>
+  (GROUPS.find((g) => g.sections.includes(sectionKey)) || {}).key || fallback;
+
+/* An icon for every page in the left menu: `section` or `section:sub`. */
+export const ICONS = {
+  dashboard: "dashboard", now: "now", defects: "defects", work: "work", pm: "pm",
+  truck: "truck", help: "help",
+  "defects:open": "defects", "defects:repaired": "check", "defects:closed": "closed",
+  "work:orders": "work", "work:history": "history",
+  "pm:due": "pm", "pm:history": "history", "pm:programs": "list",
+  "tires:fleet": "tire", "tires:analysis": "chart", "tires:pulled": "pulled",
+  "tires:catalog": "book", "tires:settings": "gear",
+  "inventory:reorder": "cart", "inventory:order": "inbox", "inventory:stock": "box",
+  "inventory:requests": "list", "inventory:issued": "out", "inventory:vendors": "people",
+  "inventory:import": "upload",
+  "timecard:today": "clock", "timecard:driving": "wheel", "timecard:snow": "snow",
+  "timecard:myjobs": "wrench", "timecard:history": "history", "timecard:pin": "key",
+  "supervisor:rollup": "sum", "supervisor:detail": "list", "supervisor:cards": "clock",
+  "supervisor:log": "book", "supervisor:roster": "people", "supervisor:codes": "tag",
+  "supervisor:equipment": "truck",
+};

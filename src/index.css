@@ -55,6 +55,18 @@ body { -webkit-text-size-adjust: 100%; }
   .shell-nav { order: 3; flex-basis: 100% !important; }
 }
 
+/* The left menu needs about 250px. Below 900 — an iPad standing up, a
+   phone — it goes, and the same items run across the top of the page as
+   a strip instead. */
+.side-strip { display: none !important; }
+@media (max-width: 899px) {
+  .side-rail { display: none !important; }
+  .side-strip { display: flex !important; }
+}
+.side-item:hover { background: #EEF2F5; }
+.side-item.on:hover { background: #E6EEE9; }
+.dash-card:hover { border-color: #9DB5A6 !important; box-shadow: 0 2px 8px rgba(12,42,27,0.08); }
+
 /* The three office pages: a More menu until there is room for them as
    tabs. Below the breakpoint the inline tabs are hidden; above it More
    is. Set where all nine tabs, the ? and the badge fit on one row. */
