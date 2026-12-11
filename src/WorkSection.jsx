@@ -65,6 +65,9 @@ export default function WorkSection({ who, tab, onBusy, focus, onClearFocus }) {
 
 function Orders({ who, run, setErr, focusWo, onClearFocus }) {
   const [wos, setWos] = useState([]);
+  /* Which filter the list on screen was loaded for. The focus below
+     must not judge a list that belongs to the previous filter. */
+  const [loadedFor, setLoadedFor] = useState(null);
   const [roster, setRoster] = useState([]);
   const [vehicles, setVehicles] = useState([]);
   const [filter, setFilter] = useState("live");
@@ -101,7 +104,7 @@ function Orders({ who, run, setErr, focusWo, onClearFocus }) {
     const [w, r, v] = await Promise.all([
       buy.listWorkOrders(states), setup.listRoster(), setup.listVehicles(),
     ]);
-    setWos(w); setRoster(r.filter((m) => m.active));
+    setWos(w); setLoadedFor(filter); setRoster(r.filter((m) => m.active));
     setVehicles(v.filter((x) => x.active));
   }, [filter]);
 
@@ -135,7 +138,12 @@ function Orders({ who, run, setErr, focusWo, onClearFocus }) {
      and the filter widens if the order is not in the current one — a
      job somebody was sent to and cannot see reads as a bug. */
   useEffect(() => {
-    if (!focusWo || !wos.length) return;
+    /* Wait for the list of the filter now showing. Widening the filter
+       re-ran this against the list still on screen — the narrower one
+       — found nothing again, and gave up before the wider list had
+       loaded: a tap on a done order from a truck's file landed on the
+       list instead of the order. */
+    if (!focusWo || loadedFor !== filter) return;
     const hit = wos.find((w) => w.wo === focusWo);
     if (hit) { setOpen(hit.id); onClearFocus?.(); }
     else if (filter !== "all") setFilter("all");
@@ -143,7 +151,7 @@ function Orders({ who, run, setErr, focusWo, onClearFocus }) {
        than retrying every render: a focus that cannot be satisfied is
        finished, not pending. */
     else onClearFocus?.();
-  }, [focusWo, wos, filter, onClearFocus]);
+  }, [focusWo, wos, filter, loadedFor, onClearFocus]);
 
   /* The Parts and Done dialogs, drawn on whichever page is showing. They
      used to be drawn only under the list, so on an order's own page

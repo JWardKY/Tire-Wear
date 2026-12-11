@@ -465,6 +465,12 @@ t = await page.locator("body").innerText();
 ok("tapping the number opens that work order", /Marker light/.test(t) && /WO-26-0009/.test(t),
   t.slice(0, 300));
 ok("…on the Work page, not the truck file", !/which truck/i.test(t) && !/Everything that has happened/.test(t));
+/* The order's own page, not the list with the order somewhere in it:
+   the list shows titles too, so the title alone proved nothing. A done
+   order is outside the list's default filter, which is the case that
+   landed on the list instead of the order. */
+ok("…its own page, not the list", (await page.getByRole("button", { name: /ALL WORK ORDERS/ }).count()) > 0
+  && /Replaced/.test(t), t.slice(0, 400));
 ok("opening it wrote nothing", writes.length === 0, JSON.stringify(writes.slice(0, 2)));
 
 console.log("\n── services, from the truck ──");
