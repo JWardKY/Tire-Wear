@@ -24,6 +24,7 @@
      node scripts/test-punchboard.mjs
 */
 import { spawnSync } from "node:child_process";
+import { openPage } from "./_nav.mjs";
 
 /* The shop's timezone, not the container's. A punch is typed as a wall
    clock time and stored as an instant, and the whole subject is which
@@ -208,7 +209,8 @@ console.log("\n── a supervisor closes it from the board ──");
   const { ctx, page, writes, errors, rest400 } = await session(
     new Function(badge(SUP.email)));
 
-  await page.waitForTimeout(1200);
+  /* The app opens on the Shop dashboard; the board is Now. */
+  await openPage(page, "Now", null, { wait: 1200 });
   let t = await page.locator("body").innerText();
   ok("no rejected reads", rest400.length === 0, rest400.join(" "));
   ok("the stale shift is flagged on the board", /CLOSE IT/i.test(t));
@@ -258,18 +260,7 @@ console.log("\n── a supervisor fixes it on the timecard ──");
   const { ctx, page, writes, errors, rest400 } = await session(
     new Function(`${badge(SUP.email)};${supervisor(SUP)}`));
 
-  /* A tab on a wide screen, behind More on a narrower one. */
-  {
-    const tabBtn = page.getByRole("button", { name: "Supervisor", exact: true });
-    if (await tabBtn.first().isVisible()) await tabBtn.first().click();
-    else {
-      await page.getByRole("button", { name: "More", exact: true }).click();
-      await page.getByRole("menuitem", { name: "Supervisor", exact: true }).click();
-    }
-  }
-  await page.waitForTimeout(1200);
-  await page.getByRole("button", { name: "Timecards", exact: true }).first().click();
-  await page.waitForTimeout(1500);
+  await openPage(page, "Supervisor", "Timecards", { wait: 1500 });
   let t = await page.locator("body").innerText();
   ok("no rejected reads", rest400.length === 0, rest400.join(" "));
   ok("the card is in the list", /Dylan Barnes/.test(t));

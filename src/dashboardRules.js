@@ -1,0 +1,81 @@
+/* ── The Shop dashboard's counting rules ──────────────────────────
+   Pure: no database here, so the rules are tested on their own
+   (scripts/test-dashboard.mjs). dashboardData.js fetches and calls
+   these. See there for which page each count matches. */
+
+const DAY = 86400000;
+const iso = (ms) => new Date(ms).toISOString();
+
+export function shopCounts({
+  defects = [], orders = [], pmDue = [], tires = [], wear = [], settings = {},
+  parts = [], onClock = [], now = Date.now(),
+} = {}) {
+  const live = defects.filter((d) => d.state !== "closed");
+  const open = live.filter((d) => d.state !== "repaired");
+  const woLive = orders.filter((w) => w.state === "open" || w.state === "in progress");
+
+  const pullSteer = Number(settings.pull_steer_32nds ?? 6);
+  const pullOther = Number(settings.pull_other_32nds ?? 4);
+  const depthOf = new Map(wear.map((w) => [w.tire_id, w.last_depth == null ? null : Number(w.last_depth)]));
+  const onTruck = tires.filter((t) => !t.removed_date);
+  const atPull = onTruck.filter((t) => {
+    const d = depthOf.get(t.id);
+    if (d == null) return false;
+    return d <= (/^1[LR]$/.test(t.position || "") ? pullSteer : pullOther);
+  });
+  const monthAgo = iso(now - 30 * DAY).slice(0, 10);
+  const weekAgo = iso(now - 7 * DAY);
+
+  return {
+    openDefects: open.length,
+    majorDefects: open.filter((d) => d.safety === "unsafe").length,
+    waitingMotive: live.filter((d) => d.state === "repaired").length,
+    woOpen: woLive.length,
+    woHold: woLive.filter((w) => w.hold_reason).length,
+    woDoneWeek: orders.filter((w) => w.state === "done" && w.completed_at && w.completed_at >= weekAgo).length,
+    pmOver: pmDue.filter((p) => p.level === "over").length,
+    pmSoon: pmDue.filter((p) => p.level === "soon").length,
+    tiresAtPull: atPull.length,
+    tiresPulledMonth: tires.filter((t) => t.removed_date && t.removed_date >= monthAgo).length,
+    partsReorder: parts.filter((p) => p.stock_state === "low" || p.stock_state === "out").length,
+    onClock: onClock.length,
+  };
+}
+
+/* What the dashboard's activity list shows: the work on the trucks.
+
+   Not timecards, punches or approvals. Those are pay records, and the
+   only place they are listed is Supervisor → Work log, behind its PIN;
+   the dashboard is open to everybody, so it must not become a way
+   round that. */
+export const SHOP_EVENTS = [
+  "defect_repaired", "defect_reopened", "defect_closed", "defect_resolved_in_motive",
+  "pm_completed",
+  "tire_mounted", "tire_pulled", "tire_moved",
+  "work_order_assigned", "work_order_completed", "work_order_held",
+  "work_order_reopened", "work_order_cancelled",
+  "part_issued",
+];
+
+const KIND = (type) => (
+  type.startsWith("defect") ? "Defect"
+  : type.startsWith("work_order") ? "Work order"
+  : type.startsWith("tire") ? "Tires"
+  : type === "pm_completed" ? "PM"
+  : type === "part_issued" ? "Parts"
+  : "Shop");
+
+export function activityRow(r = {}, labels = {}) {
+  return {
+    id: r.id,
+    at: r.occurred_at,
+    type: r.event_type,
+    kind: KIND(String(r.event_type || "")),
+    label: labels[r.event_type] || (r.event_type === "defect_resolved_in_motive"
+      ? "Updated in Motive" : r.event_type),
+    summary: r.summary || "",
+    unit: r.unit_number || "",
+    by: r.actor_name || "",
+  };
+}
+

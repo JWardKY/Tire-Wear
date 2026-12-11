@@ -64,7 +64,7 @@ function WoLink({ wo }) {
   );
 }
 
-export default function TruckFileSection({ onBusy, go }) {
+export default function TruckFileSection({ onBusy, go, focus, onClearFocus }) {
   const [units, setUnits] = useState([]);
   const [typed, setTyped] = useState("");
   const [picked, setPicked] = useState(null);
@@ -104,6 +104,15 @@ export default function TruckFileSection({ onBusy, go }) {
   }, [onBusy]);
 
   const clear = () => { setPicked(null); setF(null); setTyped(""); box.current?.focus(); };
+
+  /* Arrived with a truck number — a unit tapped on the dashboard's
+     activity list. Open that truck's file once the fleet has loaded. */
+  useEffect(() => {
+    if (!focus?.unit || !units.length) return;
+    const u = units.find((x) => String(x.num).toUpperCase() === String(focus.unit).toUpperCase());
+    if (u) open(u);
+    onClearFocus?.();
+  }, [focus, units, open, onClearFocus]);
 
   const roll = useMemo(
     () => (f ? rollUp(f, { from, to, dualMatch: f.settings?.dualMatch }) : null),

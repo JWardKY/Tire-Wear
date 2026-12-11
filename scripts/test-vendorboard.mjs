@@ -24,6 +24,7 @@
 */
 import { chromium } from "playwright-core";
 import { fakeRest, CHROME } from "./_fakerest.mjs";
+import { openPage } from "./_nav.mjs";
 
 const URL_ = process.env.APP_URL || "http://localhost:4173/";
 let bad = 0;
@@ -100,17 +101,8 @@ const body = async () => (await page.locator("body").innerText()).replace(/[ \t]
 
 await page.goto(URL_, { waitUntil: "domcontentloaded" });
 await page.waitForTimeout(1200);
-const inv = btn("Inventory").first();
-if (!(await inv.isVisible().catch(() => false))) {
-  await page.getByRole("button", { name: /^More/ }).first().click().catch(() => {});
-  await page.waitForTimeout(300);
-}
-await btn("Inventory").first().click();
-await page.waitForTimeout(1200);
-
 console.log("── the vendor ──");
-await btn("Vendors").first().click();
-await page.waitForTimeout(1200);
+await openPage(page, "Inventory", "Vendors", { wait: 1200 });
 let t = await body();
 ok("the list shows the salesman", /Mike Testrep/.test(t));
 ok("…and his cell, as a number to tap", (await page.locator('a[href="tel:8595550101"]').count()) === 1);
