@@ -37,7 +37,6 @@ export function Modal({ title, sub, children, onClose, width = 520 }) {
       style={{ position: "fixed", inset: 0, background: "rgba(12,42,27,0.60)", zIndex: 50,
         display: "flex", alignItems: "flex-start", justifyContent: "center", padding: 16, overflowY: "auto" }}>
       <div onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true"
-        aria-label={typeof title === "string" ? title : undefined}
         style={{ background: "#fff", borderRadius: 10, width: "100%", maxWidth: width,
           marginTop: 40, marginBottom: 40, overflow: "hidden", boxShadow: "0 18px 50px rgba(0,0,0,0.3)" }}>
         <div style={{ background: C.green900, padding: "13px 18px", borderBottom: `3px solid ${C.yellow}` }}>
