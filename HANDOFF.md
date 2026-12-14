@@ -2606,6 +2606,37 @@ Flagging these so whoever picks this up knows they are choices, not oversights.
 
 ---
 
+## Ideas for later
+
+Asked for and talked through, then parked by the shop. Not started.
+
+### Part number cross-reference (parked 2026-12-14)
+
+The ask: type a number like 2234788 (a Peterbilt engine oil filter, sold as
+2234788PE) and find the same filter's NAPA, Advance, AutoZone, FleetPride, Fleetguard,
+Donaldson, WIX or Baldwin number.
+
+The parts stores offer no free API for cross-references, as far as we found, so the plan
+was two pieces:
+
+1. **Cross numbers on each part.** A part in Parts carries other brands' numbers
+   (brand + number, several per part). Search on Parts matches any of them, so any
+   number lands on the one stocked part, with its count and bin. Each cross is typed
+   once, when someone has confirmed it.
+2. **Look-it-up buttons.** On a part number, one tap opens NAPA, AutoZone, Advance,
+   FleetPride, FinditParts and the filter makers' cross-reference pages already searching
+   that number, with **Add as a cross** to save what was found onto the part. Each
+   store's search link has to be checked before relying on it, and they change; a broken
+   one should fall back to the store's plain search page.
+
+Deliberately not: crosses filled in automatically by AI or a scraper. A wrong filter
+number that looks official is worse than none. If lookup help is wanted, show sources and
+save nothing until a person confirms. Cross-references are reference only (Auto Care
+Association filter bulletin 97-5): check the filter maker's current catalog and the
+dimensions before ordering.
+
+---
+
 ## Operating runbook
 
 *For whoever owns the tool day to day, not the developer.*
