@@ -8,8 +8,8 @@ import { loadShop } from "./dashboardData.js";
 
 /* The frame every section hangs in.
 
-   A white bar across the top: the mark, five tabs (Shop, Tires, Parts,
-   Timecard, Supervisor — GROUPS in sections.jsx), then help and who you
+   A white bar across the top: the mark, five tabs (Shop, Timecard, Parts,
+   Tires, Supervisor — GROUPS in sections.jsx), then help and who you
    are. Down the left, the pages inside the tab that is open, each with
    its count where it has one; the open page's own sub-pages sit under
    it. Then a breadcrumb, the page's title, and the page.

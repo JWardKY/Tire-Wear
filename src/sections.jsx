@@ -173,9 +173,9 @@ export const findSection = (key) =>
    that section's own pages. Help is the ? by the account, not a tab. */
 export const GROUPS = [
   { key: "shop", label: "Shop", sections: ["dashboard", "now", "defects", "work", "pm", "truck"] },
-  { key: "tires", label: "Tires", sections: ["tires"] },
-  { key: "parts", label: "Parts", sections: ["inventory"] },
   { key: "timecard", label: "Timecard", sections: ["timecard"] },
+  { key: "parts", label: "Parts", sections: ["inventory"] },
+  { key: "tires", label: "Tires", sections: ["tires"] },
   { key: "supervisor", label: "Supervisor", sections: ["supervisor"] },
 ];
 

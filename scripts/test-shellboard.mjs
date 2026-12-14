@@ -135,8 +135,10 @@ await page.waitForTimeout(2200);
 let t = await page.locator("body").innerText();
 
 console.log("── the frame ──");
-ok("five tabs across the top",
-  ["Shop", "Tires", "Parts", "Timecard", "Supervisor"].every((n) => t.includes(n)));
+{ const tabs = (await page.getByRole("navigation", { name: "Sections" }).getByRole("button").allInnerTexts())
+    .map((x) => x.trim());
+  ok("five tabs across the top, in the shop's order",
+    tabs.join(" | ") === "Shop | Timecard | Parts | Tires | Supervisor", tabs.join(" | ")); }
 ok("it opens on the Shop dashboard", /Shop\s*\/\s*Dashboard/.test(t), t.slice(0, 300));
 const crumb = async () => (await page.getByLabel("You are here").innerText()).replace(/\s+/g, " ").trim();
 ok("…with a breadcrumb", (await crumb()) === "Shop / Dashboard", await crumb());
