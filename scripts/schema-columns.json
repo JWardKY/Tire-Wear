@@ -48,6 +48,16 @@
       "name",
       "sort_order"
     ],
+    "tw_day_sheets": [
+      "created_at",
+      "entry_ids",
+      "id",
+      "mechanic_id",
+      "photo_path",
+      "read_lines",
+      "who",
+      "work_date"
+    ],
     "tw_defect_dvirs": [
       "attempts",
       "created_at",
