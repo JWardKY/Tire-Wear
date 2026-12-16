@@ -151,6 +151,9 @@ ok("…and the other way for the shallow one", /12\/32 below 4RI/.test(t));
 ok("a pair that matches says nothing", !/0\/32 (above|below)/.test(t));
 
 console.log("\n── a truck that is fine ──");
+/* An open truck has the whole page; ALL TRUCKS brings the list back. */
+await page.getByRole("button", { name: /ALL TRUCKS/ }).click();
+await page.waitForTimeout(600);
 await page.getByText("DT-864").first().click();
 await page.waitForTimeout(1500);
 t = await page.locator("body").innerText();
