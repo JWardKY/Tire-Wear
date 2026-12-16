@@ -67,14 +67,14 @@ export const linkBtn = {
   textDecoration: "underline", textUnderlineOffset: 2,
 };
 
-export function Btn({ children, onClick, disabled, tone = "solid" }) {
+export function Btn({ children, onClick, disabled, tone = "solid", className }) {
   const styles = {
     solid: { background: C.green700, color: "#fff", border: `1px solid ${C.green700}` },
     ghost: { background: "#fff", color: C.green700, border: `1px solid ${C.line}` },
     danger: { background: C.pull, color: "#fff", border: `1px solid ${C.pull}` },
   }[tone];
   return (
-    <button onClick={onClick} disabled={disabled}
+    <button onClick={onClick} disabled={disabled} className={className}
       style={{ ...styles, fontFamily: FD, fontSize: 14.5, fontWeight: 600, letterSpacing: "0.05em",
         textTransform: "uppercase", padding: "8px 15px", borderRadius: 5,
         cursor: disabled ? "not-allowed" : "pointer", opacity: disabled ? 0.42 : 1,

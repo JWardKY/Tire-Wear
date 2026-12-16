@@ -23,7 +23,7 @@ import { shopCounts, activityRow, SHOP_EVENTS } from "./dashboardRules.js";
 
 export { shopCounts, activityRow, SHOP_EVENTS };
 
-export async function loadShop() {
+export async function loadShop(who = "") {
   const [defects, orders, pmDue, pmPrograms, tires, wear, settings, parts, onClock] = await Promise.all([
     fetchAll("tw_defects", "id,state,safety", "id"),
     fetchAll("tw_work_orders", "id,state,hold_reason,completed_at", "id"),
@@ -34,10 +34,10 @@ export async function loadShop() {
     supabase.from("tw_settings").select("pull_steer_32nds,pull_other_32nds").limit(1)
       .then(({ data, error }) => { if (error) throw error; return data?.[0] || {}; }),
     fetchAll("tw_parts_reorder", "id,stock_state", "id"),
-    supabase.from("tw_on_clock").select("id")
+    supabase.from("tw_on_clock").select("id,mechanic_email,started_at")
       .then(({ data, error }) => { if (error) throw error; return data || []; }),
   ]);
-  return shopCounts({ defects, orders, pmDue, pmPrograms, tires, wear, settings, parts, onClock });
+  return shopCounts({ defects, orders, pmDue, pmPrograms, tires, wear, settings, parts, onClock, who });
 }
 
 export async function recentActivity(limit = 12) {

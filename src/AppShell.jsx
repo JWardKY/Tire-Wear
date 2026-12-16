@@ -5,6 +5,8 @@ import { SECTIONS, GROUPS, ICONS, findSection, groupOf } from "./sections.jsx";
 import SupervisorGate, { readSupervisor, forgetSupervisor } from "./SupervisorGate.jsx";
 import Icon from "./NavIcons.jsx";
 import { loadShop } from "./dashboardData.js";
+import { usePhone } from "./usePhone.js";
+import { displayName, initials } from "./names.js";
 
 /* The frame every section hangs in.
 
@@ -18,25 +20,29 @@ import { loadShop } from "./dashboardData.js";
    menu down the side, so the same items run across the top of the page
    as a scrolling strip instead.
 
+   On a phone (under 640px, usePhone.js) the frame is simpler still: the
+   page's name across the top, its sub-pages as big pills under it, and a
+   bar of five big buttons along the bottom where a thumb reaches —
+   Home, Timecard, Jobs, Defects, and More for everything else. No
+   breadcrumb and no description: on a phone that is a third of the
+   screen gone before the page starts.
+
    Where you were is remembered on the device, so the iPad that lives on
    the Now board reopens on the Now board. */
 
 const NAV_KEY = "tirewear:nav";
+
+/* The phone's bottom bar: what a mechanic opens ten times a day. The
+   rest is one tap further, under More. `badge` is a key of badgesFrom. */
+const PHONE_BAR = [
+  { key: "dashboard", label: "Home", icon: "dashboard" },
+  { key: "timecard", label: "Timecard", icon: "clock" },
+  { key: "work", label: "Jobs", icon: "work", badge: "work" },
+  { key: "defects", label: "Defects", icon: "defects", badge: "defects" },
+];
 const SIDE = 248;
 
-/* "jacob_campbell@theallen.com" → "Jacob Campbell". The badge is a name
-   badge, not a login, so the email is what there is to go on. */
-export function displayName(who) {
-  const local = String(who || "").split("@")[0];
-  const parts = local.split(/[._\-\s]+/).filter(Boolean);
-  if (!parts.length) return "";
-  return parts.map((p) => p[0].toUpperCase() + p.slice(1).toLowerCase()).join(" ");
-}
-
-export function initials(name) {
-  const parts = String(name || "").split(" ").filter(Boolean);
-  return ((parts[0]?.[0] || "") + (parts.length > 1 ? parts[parts.length - 1][0] : "")).toUpperCase() || "?";
-}
+export { displayName, initials };
 
 /* A menu that closes when you tap anywhere else or press Escape. */
 function useDismiss(open, setOpen) {
@@ -115,6 +121,8 @@ export default function AppShell({ who, onSwitchUser }) {
      outlives the tap. */
   const [focus, setFocus] = useState(null);      // { section, what }
   const [meOpen, setMeOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const phone = usePhone();
   const meRef = useDismiss(meOpen, setMeOpen);
 
   const section = findSection(sectionKey);
@@ -139,7 +147,7 @@ export default function AppShell({ who, onSwitchUser }) {
   }, [refresh]);
 
   const open = (key, sub) => {
-    setFocus(null); setMeOpen(false); setSectionKey(key);
+    setFocus(null); setMeOpen(false); setMoreOpen(false); setSectionKey(key);
     if (sub) setSubTabs((p) => ({ ...p, [key]: sub }));
     window.scrollTo({ top: 0 });
   };
@@ -149,6 +157,7 @@ export default function AppShell({ who, onSwitchUser }) {
   };
 
   const go = useCallback((key, t, what) => {
+    setMoreOpen(false);
     setSectionKey(key);
     if (t) setSubTabs((p) => ({ ...p, [key]: t }));
     setFocus(what ? { section: key, what } : null);
@@ -200,6 +209,29 @@ export default function AppShell({ who, onSwitchUser }) {
       }
     });
   }
+
+  /* On a phone the bottom bar and More do the pages; the pills under the
+     title are just the open page's own sub-pages. */
+  const phoneItems = section.subTabs && !locked
+    ? section.subTabs.map(([k, label]) => ({
+      id: `${section.key}:${k}`, label, depth: 1, active: tab === k,
+      onClick: () => open(section.key, k),
+    }))
+    : [];
+  const phoneTitle = section.key === "dashboard" ? "Home" : section.label;
+  const inBar = PHONE_BAR.some((b) => b.key === section.key);
+
+  /* Everything not on the bottom bar, for More: one big row a page. A tab
+     of one page goes by the tab's name (Parts, not Inventory). */
+  const moreRows = [];
+  GROUPS.forEach((g) => g.sections.forEach((k) => {
+    if (PHONE_BAR.some((b) => b.key === k)) return;
+    const s = findSection(k);
+    moreRows.push({ key: k, label: g.sections.length === 1 ? g.label : s.label,
+      icon: ICONS[k] || (g.key === "tires" ? "tire" : g.key === "parts" ? "box" : g.key === "supervisor" ? "people" : "list"),
+      locked: s.supervisor && !supervisor, badge: badges[k] });
+  }));
+  moreRows.push({ key: "help", label: "Help", icon: "help" });
 
   const sideItem = (it) => {
     const badge = badges[it.id];
@@ -264,15 +296,22 @@ export default function AppShell({ who, onSwitchUser }) {
         <div style={{ display: "flex", alignItems: "stretch", minHeight: 64, padding: "0 16px", gap: 8 }}>
           <button type="button" onClick={() => openGroup(GROUPS[0])} title="Shop dashboard"
             style={{ display: "flex", alignItems: "center", gap: 12, background: "none", border: "none",
-              cursor: "pointer", padding: "0 18px 0 0", marginRight: 4,
+              cursor: "pointer", padding: phone ? "0 12px 0 0" : "0 18px 0 0", marginRight: 4,
               borderRight: `1px solid ${C.line}`, alignSelf: "center", height: 42 }}>
-            <span style={{ color: C.green700 }}><AllenLogo variant="compact" height={34} /></span>
+            <span style={{ color: C.green700 }}><AllenLogo variant="compact" height={phone ? 26 : 34} /></span>
             <span className="wide-only" style={{ fontFamily: FD, fontSize: 15, fontWeight: 700,
               letterSpacing: "0.12em", textTransform: "uppercase", color: C.green700 }}>
               Haul Division
             </span>
           </button>
 
+          {phone ? (
+            <h1 style={{ margin: 0, flex: "1 1 auto", minWidth: 0, alignSelf: "center",
+              fontFamily: FB, fontSize: 20, fontWeight: 700, color: C.green900,
+              whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+              {phoneTitle}
+            </h1>
+          ) : (
           <nav aria-label="Sections" className="top-tabs" style={{ display: "flex", alignItems: "stretch",
             overflowX: "auto", flex: "1 1 auto", minWidth: 0 }}>
             {GROUPS.map((g) => {
@@ -292,16 +331,17 @@ export default function AppShell({ who, onSwitchUser }) {
               );
             })}
           </nav>
+          )}
 
           <div style={{ display: "flex", alignItems: "center", gap: 10, marginLeft: "auto" }}>
             {busy && <span style={{ fontFamily: FM, fontSize: 11, color: C.green700 }}>Saving…</span>}
-            <button type="button" onClick={() => open("help")} aria-label="Help" title="Help"
+            {!phone && <button type="button" onClick={() => open("help")} aria-label="Help" title="Help"
               aria-current={section.key === "help" ? "page" : undefined}
               style={{ width: 44, height: 44, borderRadius: "50%", display: "grid", placeItems: "center",
                 cursor: "pointer", border: `1px solid ${section.key === "help" ? C.green700 : "transparent"}`,
                 background: section.key === "help" ? "#E6EEE9" : "transparent", color: C.muted }}>
               <Icon name="help" size={22} />
-            </button>
+            </button>}
 
             <div ref={meRef} style={{ position: "relative" }}>
               <button type="button" onClick={() => setMeOpen((v) => !v)}
@@ -348,16 +388,25 @@ export default function AppShell({ who, onSwitchUser }) {
           {items.map(sideItem)}
         </aside>
 
-        <main style={{ flex: 1, minWidth: 0 }}>
+        <main style={{ flex: 1, minWidth: 0,
+          paddingBottom: phone ? "calc(84px + env(safe-area-inset-bottom))" : 0 }}>
           {/* The same centred column every page's body sits in, so the
               title lines up over the page on a wide screen. */}
           <div className="no-print page-head mx-auto w-full" style={{ maxWidth: 1400, padding: "0 16px" }}>
             {/* The same items across the top, where there is no room down the side. */}
+            {phone ? (phoneItems.length > 0 && (
+              <nav aria-label={`${section.label} pages`}
+                style={{ display: "flex", gap: 8, overflowX: "auto", padding: "12px 0 4px" }}>
+                {phoneItems.map(stripItem)}
+              </nav>
+            )) : (
             <nav aria-label={`${group.label} pages`} className="side-strip"
               style={{ display: "flex", gap: 6, overflowX: "auto", padding: "10px 0 2px" }}>
               {items.map(stripItem)}
             </nav>
+            )}
 
+            {!phone && (<>
             <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "14px 0 12px",
               borderBottom: "1px dashed #C6CFD9", fontSize: 16, fontWeight: 700, flexWrap: "wrap" }}
               aria-label="You are here">
@@ -376,6 +425,7 @@ export default function AppShell({ who, onSwitchUser }) {
             </h1>
             {blurb && <p style={{ margin: "4px 0 0", fontSize: 14, color: C.muted }}>{blurb}</p>}
             <div style={{ borderBottom: `1px solid ${C.line}`, marginTop: 12 }} />
+            </>)}
           </div>
 
           {locked ? (
@@ -392,6 +442,75 @@ export default function AppShell({ who, onSwitchUser }) {
           )}
         </main>
       </div>
+
+      {phone && moreOpen && (
+        <div role="dialog" aria-modal="true" aria-label="All pages" className="no-print"
+          style={{ position: "fixed", top: 0, left: 0, right: 0,
+            bottom: "calc(68px + env(safe-area-inset-bottom))", zIndex: 44,
+            background: C.paper, overflowY: "auto", padding: "14px 14px 24px" }}>
+          <div style={{ fontFamily: FB, fontSize: 22, fontWeight: 700, color: C.green900,
+            margin: "4px 4px 12px" }}>Everything else</div>
+          {moreRows.map((m) => (
+            <button key={m.key} type="button" onClick={() => open(m.key)}
+              style={{ display: "flex", alignItems: "center", gap: 14, width: "100%",
+                minHeight: 62, padding: "0 16px", marginBottom: 8, borderRadius: 12,
+                background: "#fff", border: `1px solid ${C.line}`, cursor: "pointer",
+                fontFamily: FB, fontSize: 18, fontWeight: 600, color: C.ink, textAlign: "left" }}>
+              <span style={{ color: C.green700 }}><Icon name={m.icon} size={24} /></span>
+              <span style={{ flex: 1 }}>{m.label}</span>
+              {m.locked && <Icon name="lock" size={18} style={{ color: C.muted }} />}
+              {m.badge && (
+                <span aria-hidden="true" style={{ fontSize: 14, fontWeight: 700, borderRadius: 12,
+                  padding: "2px 10px", background: m.badge.red ? "#FDECEA" : "#EEF2F5",
+                  color: m.badge.red ? C.pull : C.muted }}>{m.badge.v}</span>
+              )}
+              <Icon name="chevron" size={20} style={{ color: C.muted }} />
+            </button>
+          ))}
+          <button type="button" onClick={() => { setMoreOpen(false); onSwitchUser(); }}
+            style={{ width: "100%", minHeight: 56, marginTop: 10, borderRadius: 12,
+              background: "transparent", border: `1px dashed ${C.line}`, cursor: "pointer",
+              fontFamily: FB, fontSize: 16, fontWeight: 600, color: C.muted }}>
+            Switch user{name ? ` (${name})` : ""}
+          </button>
+        </div>
+      )}
+
+      {phone && (
+        <nav aria-label="Phone menu" className="no-print"
+          style={{ position: "fixed", left: 0, right: 0, bottom: 0, zIndex: 45,
+            background: "#fff", borderTop: `1px solid ${C.line}`,
+            boxShadow: "0 -2px 12px rgba(12,42,27,0.08)",
+            display: "grid", gridTemplateColumns: "repeat(5, 1fr)",
+            paddingBottom: "env(safe-area-inset-bottom)" }}>
+          {[...PHONE_BAR, { key: "more", label: "More", icon: "more" }].map((b) => {
+            const on = b.key === "more" ? (moreOpen || !inBar) : (!moreOpen && section.key === b.key);
+            const badge = b.badge ? badges[b.badge] : null;
+            return (
+              <button key={b.key} type="button"
+                aria-current={on ? "page" : undefined}
+                onClick={() => (b.key === "more" ? setMoreOpen((v) => !v) : open(b.key))}
+                style={{ position: "relative", minHeight: 68, display: "flex", flexDirection: "column",
+                  alignItems: "center", justifyContent: "center", gap: 4, cursor: "pointer",
+                  background: on ? "#E6EEE9" : "transparent", border: "none",
+                  borderTop: `3px solid ${on ? C.green700 : "transparent"}`,
+                  color: on ? C.green700 : "#475569", fontFamily: FB, fontSize: 13,
+                  fontWeight: on ? 700 : 600 }}>
+                <Icon name={b.icon} size={26} />
+                {b.label}
+                {badge && (
+                  <span aria-hidden="true" style={{ position: "absolute", top: 7, left: "calc(50% + 7px)",
+                    minWidth: 20, height: 20, padding: "0 6px", borderRadius: 10,
+                    background: badge.red ? C.pull : C.green700, color: "#fff",
+                    fontSize: 11.5, fontWeight: 700, lineHeight: "20px", textAlign: "center" }}>
+                    {badge.v}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </nav>
+      )}
     </div>
   );
 }

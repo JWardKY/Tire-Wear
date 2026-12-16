@@ -84,12 +84,18 @@ ok("tires at pull: steer at 6, drive at 4", n.tiresAtPull === 2, n.tiresAtPull);
 ok("pulled in the last 30 days only", n.tiresPulledMonth === 1);
 ok("parts: low and out, the Reorder board's rule", n.partsReorder === 2);
 ok("on the clock", n.onClock === 3);
+{ const c = [{ mechanic_email: "a@theallen.com", started_at: "2026-12-16T11:02:00Z" },
+    { mechanic_email: "Pat.Mech@theallen.com", started_at: "2026-12-16T12:15:00Z" }];
+  ok("on the clock since: your own punch, whatever the case of the email",
+    shopCounts({ onClock: c, who: "pat.mech@theallen.com" }).meSince === "2026-12-16T12:15:00Z");
+  ok("…nobody else's", shopCounts({ onClock: c, who: "sam@theallen.com" }).meSince === null);
+  ok("…and nothing when nobody is signed in", shopCounts({ onClock: c }).meSince === null); }
 
 const d2 = shopCounts({ tires: [{ id: "a", position: "1L" }], wear: [{ tire_id: "a", last_depth: 6 }] });
 ok("pull depths default to 6 steer / 4 other with no settings", d2.tiresAtPull === 1);
-{ const { pmName, greaseName, ...counts } = shopCounts();
-  ok("an empty shop is all zeros, and no PM service named",
-    Object.values(counts).every((v) => v === 0) && pmName === null && greaseName === null); }
+{ const { pmName, greaseName, meSince, ...counts } = shopCounts();
+  ok("an empty shop is all zeros, no PM service named, nobody on the clock",
+    Object.values(counts).every((v) => v === 0) && pmName === null && greaseName === null && meSince === null); }
 
 console.log("\n── activity ──");
 ok("no timecard or punch event is ever asked for",

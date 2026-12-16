@@ -10,7 +10,7 @@ const iso = (ms) => new Date(ms).toISOString();
 
 export function shopCounts({
   defects = [], orders = [], pmDue = [], pmPrograms = [], tires = [], wear = [], settings = {},
-  parts = [], onClock = [], now = Date.now(),
+  parts = [], onClock = [], now = Date.now(), who = "",
 } = {}) {
   const live = defects.filter((d) => d.state !== "closed");
   const open = live.filter((d) => d.state !== "repaired");
@@ -52,6 +52,10 @@ export function shopCounts({
     tiresPulledMonth: tires.filter((t) => t.removed_date && t.removed_date >= monthAgo).length,
     partsReorder: parts.filter((p) => p.stock_state === "low" || p.stock_state === "out").length,
     onClock: onClock.length,
+    /* When the person using this punched in, or null: the phone's home
+       screen says "on the clock since…" or offers Clock in. */
+    meSince: (who && onClock.find((r) => r.mechanic_email
+      && r.mechanic_email.toLowerCase() === String(who).toLowerCase())?.started_at) || null,
   };
 }
 
