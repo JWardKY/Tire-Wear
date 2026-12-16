@@ -13,7 +13,6 @@ import * as cardEdit from "./cardEdit.js";
 import * as dbl from "./doublePunch.js";
 import * as shop from "./shopData.js";
 import { EntryDialog } from "./TimecardSection.jsx";
-import { DaySheetPhotos } from "./DaySheet.jsx";
 
 /* ── The Hours section ────────────────────────────────────────────
    Where the hours went, for the office. Mostly read-only: hours are
@@ -1261,9 +1260,6 @@ function CardDialog({ day, who, busy, setBusy, onClose, onErr, onDeleted, onEdit
           {cardEdit.sayGap(gap)}
         </div>
       )}
-
-      {/* The paper the lines came from, when they came from one. */}
-      <DaySheetPhotos mechanicId={day.mechanicId} date={day.date} />
 
       {!entries ? (
         <div style={{ color: C.muted }}>Loading the card…</div>
