@@ -18,7 +18,6 @@ import UnitPicker from "./UnitPicker.jsx";
 import { readUnlock, writeUnlock, clearUnlock } from "./identity.js";
 import { sayOffline } from "./dbError.js";
 import DrivingTab from "./DrivingTab.jsx";
-import DaySheet, { DaySheetPhotos } from "./DaySheet.jsx";
 import SnowTab from "./SnowTab.jsx";
 
 /* ── The Timecard section ─────────────────────────────────────────
@@ -64,8 +63,6 @@ export default function TimecardSection({ who, tab, onBusy, go, focus, onClearFo
      card itself, so the card remounts and re-reads rather than sitting
      on a shift that has just been closed underneath it. */
   const [punchNonce, setPunchNonce] = useState(0);
-  /* Bumped when a day sheet is saved, so its photo shows on the day. */
-  const [sheetNonce, setSheetNonce] = useState(0);
 
   useEffect(() => {
     (async () => {
@@ -277,13 +274,6 @@ export default function TimecardSection({ who, tab, onBusy, go, focus, onClearFo
         </div>
       </div>
 
-      <DaySheet mechanic={unlocked} date={date} vehicles={vehicles} codes={codes}
-        entries={entries} onErr={setErr}
-        onSaved={async () => {
-          setSheetNonce((n) => n + 1);
-          await loadDay().catch((e) => setErr(e.message));
-        }} />
-
       <MissedPunch mechanic={unlocked} viewing={date}
         onGoToDay={setDate} onBusy={onBusy} onErr={setErr}
         onFixed={async (d) => {
@@ -311,8 +301,6 @@ export default function TimecardSection({ who, tab, onBusy, go, focus, onClearFo
           /* Parts came off the shelf, so the catalog counts moved. */
           partsData.listParts().then(setParts).catch(() => {});
         }} />
-
-      <DaySheetPhotos mechanicId={unlocked.id} date={date} nonce={sheetNonce} />
 
       {entries.length === 0 ? (
         <div style={{ background: C.card, border: `1px solid ${C.line}`, borderRadius: 8, padding: 28 }}>
