@@ -65,6 +65,7 @@ const SUITES = [
   ["test-truckboard", "the truck file in a real browser — needs the app served"],
   ["test-dualboard", "mismatched duals on the Tires screen — needs the app served"],
   ["test-treadboard", "impossible tread on the Tires screen — needs the app served"],
+  ["test-fleetboard", "Tires fleet: an open truck gets the whole page — needs the app served"],
   ["test-moveboard", "moving and swapping tires in a browser — needs the app served"],
   ["test-pickboard", "typing a unit number on a timecard — needs the app served"],
   ["test-retreadboard", "recording a retread's cap count — needs the app served"],

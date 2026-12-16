@@ -440,6 +440,69 @@ function FleetView(props) {
     .map((d) => [d, filtered.filter((v) => v.div === d).length])
     .filter(([, n]) => n > 0);
 
+  /* Open a truck and the list goes, so the truck — its tires, the
+     wheel diagram, the readings — has the whole width of the page. "All
+     trucks" brings the list back, scrolled to the truck you came from. */
+  const lastSel = useRef(null);
+  const listRef = useRef(null);
+  const openTruck = (num) => {
+    setSel(num);
+    if (typeof window !== "undefined") window.scrollTo({ top: 0 });
+  };
+  const pendingScroll = useRef(false);
+  const backToList = () => { lastSel.current = sel; pendingScroll.current = true; setSel(null); };
+  /* The list ends at the bottom of the screen, wherever it starts, so
+     every row in it can be scrolled into view without moving the page. */
+  const [listMax, setListMax] = useState(null);
+  useEffect(() => {
+    if (sel || typeof window === "undefined") return undefined;
+    const fit = () => {
+      const el = listRef.current;
+      if (!el) return;
+      const top = el.getBoundingClientRect().top + window.scrollY;
+      setListMax(Math.max(320, window.innerHeight - top - 16));
+    };
+    fit();
+    window.addEventListener("resize", fit);
+    return () => window.removeEventListener("resize", fit);
+  }, [sel]);
+
+  useEffect(() => {
+    if (sel || listMax == null || !pendingScroll.current || !lastSel.current || !listRef.current) return;
+    pendingScroll.current = false;
+    /* Scroll the list itself, not the page: the page stays at the top,
+       with the search box and the divisions in view. */
+    const list = listRef.current;
+    const row = list.querySelector(`[data-unit="${CSS.escape(lastSel.current)}"]`);
+    if (typeof window !== "undefined") window.scrollTo({ top: 0 });
+    if (!row) return;
+    const r = row.getBoundingClientRect(), l = list.getBoundingClientRect();
+    list.scrollTop += r.top - l.top - (list.clientHeight - r.height) / 2;
+  }, [sel, listMax]);
+
+  if (sel && byNum[sel]) {
+    return (
+      <div style={{ minWidth: 0 }}>
+        <div className="no-print" style={{ marginBottom: 12 }}>
+          <button type="button" onClick={backToList}
+            style={{ display: "inline-flex", alignItems: "center", gap: 8, minHeight: 46,
+              padding: "0 18px", borderRadius: 8, cursor: "pointer", fontFamily: FD,
+              fontSize: 15, fontWeight: 700, letterSpacing: "0.06em",
+              border: `1px solid ${C.green700}`, background: "#fff", color: C.green700 }}>
+            <span aria-hidden="true" style={{ fontSize: 18, lineHeight: 1 }}>←</span>
+            ALL TRUCKS
+          </button>
+        </div>
+        <VehicleDetail
+          key={sel}
+          v={byNum[sel]} summary={vehSummary[sel]}
+          {...{ activeTireAt, tireStats, settings, brands, models, actions, busy,
+                lastOdoFor, who }}
+        />
+      </div>
+    );
+  }
+
   return (
     <div className="grid gap-4" style={{ gridTemplateColumns: "minmax(0,1fr)" }}>
       <div className="grid gap-4 rail-grid" style={{ gridTemplateColumns: "300px minmax(0,1fr)" }}>
@@ -467,10 +530,10 @@ function FleetView(props) {
                 {counts.length > 1 && ` · ${counts.map(([d, n]) => `${n} ${d}`).join(" · ")}`}
               </div>
             </div>
-            <div style={{ maxHeight: "calc(100vh - 230px)", overflowY: "auto" }}>
+            <div ref={listRef} style={{ maxHeight: listMax ?? "calc(100vh - 230px)", overflowY: "auto" }}>
               {filtered.map((v) => (
-                <VehRow key={v.num} v={v} s={vehSummary[v.num]} active={sel === v.num}
-                  onClick={() => setSel(v.num)} />
+                <VehRow key={v.num} v={v} s={vehSummary[v.num]} active={lastSel.current === v.num}
+                  onClick={() => openTruck(v.num)} />
               ))}
             </div>
           </div>
@@ -481,7 +544,7 @@ function FleetView(props) {
           {/* Mobile picker */}
           <div className="md:hidden mb-3" style={{ background: C.card, border: `1px solid ${C.line}`,
             borderRadius: 8, padding: 10 }}>
-            <select value={sel || ""} onChange={(e) => setSel(e.target.value || null)}
+            <select value="" onChange={(e) => e.target.value && openTruck(e.target.value)}
               style={{ width: "100%", padding: "9px 10px", border: `1px solid ${C.line}`,
                 borderRadius: 5, fontSize: 15, fontFamily: FB, background: "#fff" }}>
               <option value="">Choose a truck…</option>
@@ -493,16 +556,7 @@ function FleetView(props) {
             </select>
           </div>
 
-          {sel ? (
-            <VehicleDetail
-              key={sel}
-              v={byNum[sel]} summary={vehSummary[sel]}
-              {...{ activeTireAt, tireStats, settings, brands, models, actions, busy,
-                    lastOdoFor, who }}
-            />
-          ) : (
-            <StartHere attention={attention} setSel={setSel} byNum={byNum} />
-          )}
+          <StartHere attention={attention} setSel={openTruck} byNum={byNum} />
         </div>
       </div>
     </div>
@@ -514,7 +568,7 @@ function VehRow({ v, s, active, onClick }) {
     : (s?.watches || s?.mismatched) ? C.watch
     : s?.tracked ? C.good : "#CBD5E1";
   return (
-    <button onClick={onClick}
+    <button onClick={onClick} data-unit={v.num}
       style={{ width: "100%", textAlign: "left", padding: "9px 11px", cursor: "pointer",
         border: "none", borderBottom: `1px solid ${C.lineSoft}`,
         borderLeft: `3px solid ${active ? C.yellow : "transparent"}`,
