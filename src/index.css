@@ -63,6 +63,19 @@ body { -webkit-text-size-adjust: 100%; }
   .side-rail { display: none !important; }
   .side-strip { display: flex !important; }
 }
+/* Phones (usePhone.js, under 640px): a search box or a toolbar button
+   marked phone-full takes the width of the screen, and a defect's buttons
+   drop under its text as big buttons side by side, rather than squeezing
+   the text into a column one word wide. */
+@media (max-width: 639px) {
+  .phone-full { width: 100% !important; flex: 1 1 100% !important; }
+  .defect-actions { flex: 1 1 100%; }
+  .defect-actions > button:not(.text-link) { flex: 1 1 0; min-height: 52px; font-size: 15px; }
+  .phone-hide { display: none !important; }
+  .phone-buttons { display: grid !important; grid-template-columns: 1fr 1fr; }
+  .phone-buttons > button { min-height: 52px; }
+}
+
 .side-item:hover { background: #EEF2F5; }
 .side-item.on:hover { background: #E6EEE9; }
 .dash-card:hover { border-color: #9DB5A6 !important; box-shadow: 0 2px 8px rgba(12,42,27,0.08); }

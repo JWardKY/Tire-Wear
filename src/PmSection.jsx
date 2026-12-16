@@ -10,6 +10,7 @@ import * as shop from "./shopData.js";
 import { saySo, sayOffline, tooBig } from "./dbError.js";
 import * as pmOdo from "./pmOdo.js";
 import { kindOf, boardProgram, greaseProgram } from "./pmFromCard.js";
+import { usePhone } from "./usePhone.js";
 
 /* ── The PM section ───────────────────────────────────────────────
    A program is a service and how often it is due, by miles or by
@@ -239,6 +240,42 @@ export function splitBoard(rows = []) {
 }
 
 function DueTable({ title, rows, busy, onRecord, lastLabel = "Last done" }) {
+  const phone = usePhone();
+  /* On a phone: a card a truck, the miles over or to go in big type,
+     and Record the width of the card. */
+  if (phone) {
+    return (
+      <div style={{ marginBottom: 16 }}>
+        <div style={{ margin: "0 2px 8px" }}><SectionLabel noMargin>{title} · {rows.length}</SectionLabel></div>
+        <div style={{ display: "grid", gap: 10 }}>
+          {rows.map((r) => (
+            <div key={r.vehId} style={{ background: C.card, border: `1px solid ${C.line}`, borderRadius: 14,
+              borderLeft: `5px solid ${r.level === "over" ? C.pull : r.level === "soon" ? C.watch : C.line}`,
+              padding: "12px 14px" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                <span style={{ fontFamily: FM, fontWeight: 700, fontSize: 20, color: C.green900 }}>{r.truck}</span>
+                <span style={{ marginLeft: "auto" }}><LevelPill level={r.level} /></span>
+              </div>
+              <div style={{ fontFamily: FM, fontSize: 17, fontWeight: 600, marginTop: 4,
+                color: r.level === "over" ? C.pull : r.level === "soon" ? C.watch : C.ink }}>
+                {trigger(r)}
+              </div>
+              <div style={{ fontSize: 13.5, color: C.muted, marginTop: 4 }}>
+                {lastLabel}: {r.lastDate ? fmtDate(r.lastDate) : "—"}
+                {r.lastOdo != null ? ` at ${nf(r.lastOdo)}` : ""}{r.lastBy ? ` · ${r.lastBy}` : ""}
+              </div>
+              <button type="button" disabled={busy} onClick={() => onRecord(r)}
+                style={{ width: "100%", minHeight: 50, marginTop: 10, borderRadius: 10, cursor: "pointer",
+                  background: C.green700, color: "#fff", border: "none", fontFamily: FD, fontSize: 16,
+                  fontWeight: 700, letterSpacing: "0.05em", textTransform: "uppercase" }}>
+                Record
+              </button>
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
   return (
     <div style={{ background: C.card, border: `1px solid ${C.line}`, borderRadius: 8,
       overflow: "hidden", marginBottom: 16 }}>
@@ -323,10 +360,10 @@ function Board({ shown, main, q, setQ, busy, setRecording, lastLabel }) {
         </div>
         <div className="flex flex-wrap items-center" style={{ gap: 8 }}>
           {setQ && (
-            <input value={q} onChange={(e) => setQ(e.target.value)}
+            <input value={q} onChange={(e) => setQ(e.target.value)} className="phone-full"
               placeholder="Find a truck" style={{ ...inp, width: 200 }} />
           )}
-          <Btn onClick={() => setRecording({ programIds: [main.id] })}>Record a service</Btn>
+          <Btn className="phone-full" onClick={() => setRecording({ programIds: [main.id] })}>Record a service</Btn>
         </div>
       </div>
 

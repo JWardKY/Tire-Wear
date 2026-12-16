@@ -4,13 +4,19 @@ import { th, td } from "./ui.jsx";
 import Icon from "./NavIcons.jsx";
 import { loadShop, recentActivity } from "./dashboardData.js";
 import { sayOffline } from "./dbError.js";
+import { usePhone, useTouch } from "./usePhone.js";
+import { displayName } from "./names.js";
 
 /* ── Shop dashboard ───────────────────────────────────────────────
    The Shop tab's home: one card per queue, each one a door into the
    page that holds the list, then what has been done on the trucks
    lately. The numbers are counted by the same rules as the pages they
    open (dashboardData.js), so a card never promises a list it does not
-   lead to. Nothing here writes. */
+   lead to. Nothing here writes.
+
+   On a phone or an iPad it is a plain home screen instead: whether you
+   are on the clock, and big buttons to the pages a mechanic goes to. No
+   counts and no activity — those stay on a computer. */
 
 const WIDTH = 1400;
 
@@ -29,17 +35,25 @@ const TAG = {
   Parts: { bg: "#EEF1F4", fg: "#3A4A58" },
 };
 
-export default function DashboardSection({ go }) {
+const clockTime = (v) => {
+  const d = new Date(v);
+  return Number.isNaN(d.getTime()) ? "" : d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+};
+
+export default function DashboardSection({ go, who }) {
+  const phone = usePhone();
+  const touch = useTouch();
+  const simple = phone || touch;
   const [n, setN] = useState(null);
   const [rows, setRows] = useState(null);
   const [err, setErr] = useState("");
 
   const load = useCallback(async () => {
     try {
-      const [counts, recent] = await Promise.all([loadShop(), recentActivity(12)]);
+      const [counts, recent] = await Promise.all([loadShop(who), simple ? [] : recentActivity(12)]);
       setN(counts); setRows(recent); setErr("");
     } catch (e) { setErr(sayOffline(e, "load") || e.message || String(e)); }
-  }, []);
+  }, [who, simple]);
 
   useEffect(() => {
     load();
@@ -66,6 +80,8 @@ export default function DashboardSection({ go }) {
     { label: "On the clock", icon: "now", value: n.onClock,
       sub: "Mechanics punched in now", to: () => go?.("now") },
   ] : [];
+
+  if (simple) return <SimpleHome {...{ n, err, go, who, phone }} />;
 
   return (
     <div className="mx-auto w-full" style={{ maxWidth: WIDTH, padding: "16px 16px 60px" }}>
@@ -139,6 +155,76 @@ export default function DashboardSection({ go }) {
           </table>
         </div>
       </section>
+    </div>
+  );
+}
+
+/* ── The phone and iPad home screen ───────────────────────────────
+   Big and few, and no numbers. The clock first, because it is the first
+   thing a mechanic does; then one big button for each page a mechanic
+   goes to. Two across on a phone, three on an iPad. */
+const DOORS = [
+  { label: "Jobs", sub: "Work orders", icon: "work", to: ["work", "orders"] },
+  { label: "Defects", sub: "From the DVIRs", icon: "defects", to: ["defects", "open"] },
+  { label: "PM & grease", sub: "What's due", icon: "pm", to: ["pm", "due"] },
+  { label: "Find a truck", sub: "Its whole file", icon: "truck", to: ["truck"] },
+  { label: "Tires", sub: "Measure, mount, pull", icon: "tire", to: ["tires"] },
+  { label: "Parts", sub: "Find, take, count", icon: "cart", to: ["inventory"] },
+];
+
+function SimpleHome({ n, err, go, who, phone }) {
+  const first = displayName(who).split(" ")[0];
+  const big = {
+    display: "flex", alignItems: "center", gap: 12, width: "100%", minHeight: 64,
+    padding: "0 18px", borderRadius: 14, cursor: "pointer", font: "inherit",
+    fontSize: 18, fontWeight: 700, textAlign: "left",
+  };
+  return (
+    <div data-home className="mx-auto w-full" style={{ maxWidth: 900, padding: phone ? "14px 14px 24px" : "20px 16px 60px" }}>
+      {err && (
+        <div style={{ background: "#FDECEA", border: "1px solid #F5C2BD", color: C.pull,
+          borderRadius: 10, padding: "12px 14px", marginBottom: 12, fontSize: 15 }}>{err}</div>
+      )}
+
+      {first && (
+        <div style={{ fontSize: phone ? 15 : 18, color: C.muted, margin: "0 2px 10px" }}>Hi {first}</div>
+      )}
+
+      {n && (n.meSince ? (
+        <button type="button" onClick={() => go?.("timecard", "today")}
+          style={{ ...big, minHeight: phone ? 76 : 88, background: "#E6F2EA", border: `2px solid ${C.good}`, color: C.green900 }}>
+          <Icon name="clock" size={30} style={{ color: C.good }} />
+          <span style={{ flex: 1 }}>
+            On the clock
+            <span style={{ display: "block", fontSize: 14.5, fontWeight: 500, color: C.muted }}>
+              since {clockTime(n.meSince)} · tap for your timecard
+            </span>
+          </span>
+          <Icon name="chevron" size={22} />
+        </button>
+      ) : (
+        <button type="button" onClick={() => go?.("timecard", "today")}
+          style={{ ...big, minHeight: phone ? 76 : 88, background: C.green700, border: "none", color: "#fff",
+            fontSize: 22, justifyContent: "center", letterSpacing: "0.02em" }}>
+          <Icon name="clock" size={30} />
+          Clock in
+        </button>
+      ))}
+      {!n && !err && <div style={{ color: C.muted, fontSize: 15, minHeight: 76 }}>Loading…</div>}
+
+      <nav aria-label="Go to" className="home-doors" style={{ display: "grid",
+        gridTemplateColumns: phone ? "1fr 1fr" : "1fr 1fr 1fr", gap: phone ? 10 : 14, marginTop: phone ? 12 : 18 }}>
+        {DOORS.map((d) => (
+          <button key={d.label} type="button" onClick={() => go?.(...d.to)}
+            style={{ textAlign: "left", background: C.card, border: `1px solid ${C.line}`,
+              borderRadius: 14, padding: phone ? "14px" : "18px", cursor: "pointer", font: "inherit",
+              color: C.ink, minHeight: phone ? 104 : 128, display: "flex", flexDirection: "column", gap: 8 }}>
+            <Icon name={d.icon} size={phone ? 30 : 36} style={{ color: C.green700 }} />
+            <span style={{ marginTop: "auto", fontSize: phone ? 18 : 21, fontWeight: 700, lineHeight: 1.2 }}>{d.label}</span>
+            <span style={{ fontSize: phone ? 13.5 : 15, color: C.muted, lineHeight: 1.25 }}>{d.sub}</span>
+          </button>
+        ))}
+      </nav>
     </div>
   );
 }

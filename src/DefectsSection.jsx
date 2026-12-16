@@ -184,9 +184,9 @@ export default function DefectsSection({ who, tab, onBusy, focus, onClearFocus }
           </div>
           <div className="flex flex-wrap items-center" style={{ gap: 8 }}>
             <input value={q} onChange={(e) => setQ(e.target.value)}
-              placeholder="Find a truck or a fault"
+              placeholder="Find a truck or a fault" className="phone-full"
               style={{ ...inp, width: 220 }} />
-            <Btn onClick={() => setAdding(true)}>Log a defect</Btn>
+            <Btn className="phone-full" onClick={() => setAdding(true)}>Log a defect</Btn>
           </div>
         </div>
 
@@ -366,7 +366,7 @@ function DefectRow({ d, who, busy, dvir, photo, onClaim, onRelease, onRepair, on
           {repaired && dvir && <MotiveLine dvir={dvir} />}
         </div>
 
-        <div className="flex flex-wrap items-center" style={{ gap: 8 }}>
+        <div className="flex flex-wrap items-center defect-actions" style={{ gap: 8 }}>
           {repaired ? (
             <Btn tone="ghost" disabled={busy} onClick={onReopen}>Reopen</Btn>
           ) : (

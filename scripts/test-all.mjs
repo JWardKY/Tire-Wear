@@ -71,6 +71,7 @@ const SUITES = [
   ["test-analysisboard", "a brand chart per axle — needs the app served"],
   ["test-pulledboard", "Tires → Pulled tires — needs the app served"],
   ["test-shellboard", "the frame and the Shop dashboard — needs the app served"],
+  ["test-phoneboard", "the app on a phone: bottom bar, home, cards — needs the app served"],
   ["test-addpartboard", "Parts → Add a part — needs the app served"],
   ["test-greyboard", "a grey Save button that says why — needs the app served"],
   ["test-pullboard", "pulling a tire nobody has gauged — needs the app served"],

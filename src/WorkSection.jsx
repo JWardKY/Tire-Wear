@@ -9,6 +9,7 @@ import { packet } from "./workOrderPage.js";
 import SlipScanDialog, { SlipsOnOrder } from "./SlipScan.jsx";
 import { DvirOnOrder } from "./DvirPhoto.jsx";
 import { OrderPhotos } from "./ShopPhotos.jsx";
+import { usePhone } from "./usePhone.js";
 import { actionsFor, isClosed, formOf, whyNotSaveable, changesOf, sayChanges, PRIORITIES,
   whyNotCancelled, netParts, correctionOf, whyNotFixed } from "./workOrderEdit.js";
 
@@ -71,6 +72,7 @@ function Orders({ who, run, setErr, focusWo, onClearFocus }) {
   const [roster, setRoster] = useState([]);
   const [vehicles, setVehicles] = useState([]);
   const [filter, setFilter] = useState("live");
+  const phone = usePhone();
   const [closing, setClosing] = useState(null);
   const [creating, setCreating] = useState(false);
   const [issuing, setIssuing] = useState(null);
@@ -268,8 +270,8 @@ function Orders({ who, run, setErr, focusWo, onClearFocus }) {
       <div style={{ display: "flex", justifyContent: "space-between",
                     alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 10 }}>
         <SectionLabel>Work orders · {shown.length}</SectionLabel>
-        <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-          <select style={{ ...inp, width: 160 }} value={filter}
+        <div className="phone-full" style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+          <select className="phone-full" style={{ ...inp, width: 160 }} value={filter}
                   onChange={(e) => setFilter(e.target.value)}>
             <option value="live">Open and in progress</option>
             <option value="open">Open only</option>
@@ -278,8 +280,9 @@ function Orders({ who, run, setErr, focusWo, onClearFocus }) {
             <option value="cancelled">Cancelled</option>
             <option value="all">Everything</option>
           </select>
-          <Btn tone="ghost" onClick={sync}>NUMBER THE OPEN DEFECTS</Btn>
-          <Btn onClick={() => setCreating(true)}>NEW WORK ORDER</Btn>
+          {/* The office's job, and a long button: not on a phone. */}
+          <span className="phone-hide"><Btn tone="ghost" onClick={sync}>NUMBER THE OPEN DEFECTS</Btn></span>
+          <Btn className="phone-full" onClick={() => setCreating(true)}>NEW WORK ORDER</Btn>
         </div>
       </div>
 
@@ -291,6 +294,14 @@ function Orders({ who, run, setErr, focusWo, onClearFocus }) {
         </div>
       )}
 
+      {phone ? (
+        <div style={{ display: "grid", gap: 10 }}>
+          {shown.map((w) => <OrderCard key={w.id} w={w} onOpen={() => setOpen(w.id)} />)}
+          {!shown.length && (
+            <div style={{ color: C.muted, fontSize: 15, padding: "12px 2px" }}>No work orders here.</div>
+          )}
+        </div>
+      ) : (
       <div style={{ overflowX: "auto" }}>
         <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
           <thead><tr>
@@ -364,8 +375,9 @@ function Orders({ who, run, setErr, focusWo, onClearFocus }) {
           </tbody>
         </table>
       </div>
+      )}
 
-      <p style={{ color: C.muted, fontSize: 12, marginTop: 12, maxWidth: 680 }}>
+      <p className="phone-hide" style={{ color: C.muted, fontSize: 12, marginTop: 12, maxWidth: 680 }}>
         Nobody on the roster yet means nothing to assign to — add mechanics under
         Setup. Tap a WO number to see the parts and hours on it. Closing a work
         order here does not mark a defect repaired; that is done on the Defects
@@ -383,6 +395,37 @@ function Orders({ who, run, setErr, focusWo, onClearFocus }) {
 
       {dialogs}
     </>
+  );
+}
+
+/* ── A work order on a phone ──────────────────────────────────────
+   The whole card is the button: the truck big, what is wrong, how soon,
+   and who is on it. Parts, a slip, Done and the crew are on the order's
+   own page, one tap in, where there is room for them. */
+function OrderCard({ w, onOpen }) {
+  const crew = (w.crew || []).map((c) => c.name).join(", ");
+  const prioColor = w.priority === "now" ? C.pull : w.priority === "today" ? C.watch : C.muted;
+  return (
+    <button type="button" onClick={onOpen} aria-label={`Open ${w.wo} — ${w.unit || "no unit"} — ${w.title}`}
+      style={{ display: "block", width: "100%", textAlign: "left", cursor: "pointer",
+        background: C.card, border: `1px solid ${C.line}`, borderRadius: 14,
+        borderLeft: `5px solid ${w.priority === "normal" ? C.line : prioColor}`,
+        padding: "12px 14px", font: "inherit", color: C.ink }}>
+      <div style={{ display: "flex", alignItems: "baseline", gap: 10 }}>
+        <span style={{ fontFamily: FM, fontWeight: 700, fontSize: 20, color: C.green900 }}>
+          {w.unit || "No unit"}
+        </span>
+        <span style={{ fontFamily: FM, fontSize: 12.5, color: C.muted }}>{w.wo}</span>
+        <span style={{ marginLeft: "auto", fontSize: 13, fontWeight: 700, color: prioColor }}>
+          {PRIO_LABEL[w.priority]}
+        </span>
+      </div>
+      <div style={{ fontSize: 17, fontWeight: 600, marginTop: 4, lineHeight: 1.3 }}>{w.title}</div>
+      <div style={{ fontSize: 13.5, color: C.muted, marginTop: 6 }}>
+        {w.state}{w.holdReason ? ` · on hold: ${w.holdReason}` : ""}
+        {" · "}{crew || "nobody on it yet"}
+      </div>
+    </button>
   );
 }
 
@@ -749,7 +792,7 @@ function OrderPage({ w, who, roster = [], run, reload, onBack, onIssue, onScan, 
       <div className="flex flex-wrap items-center justify-between no-print"
         style={{ gap: 8, marginBottom: 12 }}>
         <Btn tone="ghost" onClick={onBack}>&larr; ALL WORK ORDERS</Btn>
-        <div className="flex flex-wrap" style={{ gap: 6 }}>
+        <div className="flex flex-wrap phone-full phone-buttons" style={{ gap: 6 }}>
           {can.edit && <Btn tone="ghost" onClick={onEdit}>EDIT</Btn>}
           {can.parts && <Btn tone="ghost" onClick={onIssue}>PARTS</Btn>}
           {can.parts && onScan && <Btn tone="ghost" onClick={onScan}>SCAN A SLIP</Btn>}
@@ -758,7 +801,7 @@ function OrderPage({ w, who, roster = [], run, reload, onBack, onIssue, onScan, 
           {can.cancel && <Btn tone="ghost" onClick={onCancel}>CANCEL ORDER</Btn>}
           {can.reopen && <Btn tone="ghost" onClick={onReopen}>REOPEN</Btn>}
           {can.done && <Btn tone="ghost" onClick={onClose}>DONE</Btn>}
-          <Btn onClick={() => window.print()}>PRINT</Btn>
+          <Btn className="phone-hide" onClick={() => window.print()}>PRINT</Btn>
         </div>
       </div>
 
