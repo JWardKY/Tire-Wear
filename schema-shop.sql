@@ -3270,3 +3270,37 @@ alter table tw_defect_dvirs add column if not exists last_tried_at timestamptz;
 -- bucket takes PDFs too (the reader sees a picture drawn from it).
 update storage.buckets set allowed_mime_types = array['image/jpeg','image/png','image/webp','application/pdf'],
   file_size_limit = 10485760 where id = 'slips';
+
+-- ── Day sheets ─────────────────────────────────────────────────────
+-- A mechanic's handwritten day sheet, photographed on Timecard → Read my
+-- sheet. The reader fills in the lines, the mechanic checks them, and
+-- the hours are saved as ordinary time entries. This keeps the photo and
+-- what was read, against the mechanic and the day, so a supervisor
+-- opening the card can compare the paper with what was entered.
+create table if not exists tw_day_sheets (
+  id           uuid primary key default gen_random_uuid(),
+  mechanic_id  uuid not null references tw_mechanics(id) on delete cascade,
+  work_date    date not null,
+  photo_path   text not null,
+  read_lines   jsonb not null default '[]'::jsonb,
+  entry_ids    uuid[] not null default '{}',
+  who          text,
+  created_at   timestamptz not null default now()
+);
+create index if not exists tw_day_sheets_day on tw_day_sheets (mechanic_id, work_date);
+alter table tw_day_sheets enable row level security;
+drop policy if exists "tw_day_sheets_anon_read" on tw_day_sheets;
+create policy "tw_day_sheets_anon_read" on tw_day_sheets for select to anon using (true);
+drop policy if exists "tw_day_sheets_anon_insert" on tw_day_sheets;
+create policy "tw_day_sheets_anon_insert" on tw_day_sheets for insert to anon with check (true);
+
+-- Not public: a link is signed for an hour when somebody opens the card.
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('day-sheets', 'day-sheets', false, 5242880, array['image/jpeg','image/png','image/webp'])
+on conflict (id) do nothing;
+drop policy if exists "tw_day_sheet_read" on storage.objects;
+create policy "tw_day_sheet_read" on storage.objects for select to anon
+  using (bucket_id = 'day-sheets');
+drop policy if exists "tw_day_sheet_insert" on storage.objects;
+create policy "tw_day_sheet_insert" on storage.objects for insert to anon
+  with check (bucket_id = 'day-sheets');
