@@ -5,7 +5,7 @@ import { SECTIONS, GROUPS, ICONS, findSection, groupOf } from "./sections.jsx";
 import SupervisorGate, { readSupervisor, forgetSupervisor } from "./SupervisorGate.jsx";
 import Icon from "./NavIcons.jsx";
 import { loadShop } from "./dashboardData.js";
-import { usePhone } from "./usePhone.js";
+import { usePhone, useTouch } from "./usePhone.js";
 import { displayName, initials } from "./names.js";
 
 /* The frame every section hangs in.
@@ -123,6 +123,10 @@ export default function AppShell({ who, onSwitchUser }) {
   const [meOpen, setMeOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const phone = usePhone();
+  const touch = useTouch();
+  /* On a phone or an iPad the Dashboard is a plain home screen, and
+     goes by Home. */
+  const labelOf = (s) => ((phone || touch) && s.key === "dashboard" ? "Home" : s.label);
   const meRef = useDismiss(meOpen, setMeOpen);
 
   const section = findSection(sectionKey);
@@ -170,15 +174,17 @@ export default function AppShell({ who, onSwitchUser }) {
   const badges = badgesFrom(counts);
 
   const subLabel = section.subTabs?.find(([k]) => k === tab)?.[1];
-  const title = !locked && subLabel ? subLabel : section.label;
-  const blurb = typeof section.blurb === "function" ? section.blurb(tab) : section.blurb;
+  const title = !locked && subLabel ? subLabel : labelOf(section);
+  const blurb = (phone || touch) && section.key === "dashboard"
+    ? "Clock in, and the places you go most"
+    : typeof section.blurb === "function" ? section.blurb(tab) : section.blurb;
 
   /* The breadcrumb: tab, page, sub-page, without saying a name twice
      ("Tires / Tires / Fleet" or "Work orders / Work orders"). */
   const crumbs = [];
   const push = (c) => { if (c && crumbs[crumbs.length - 1] !== c) crumbs.push(c); };
   push(section.key === "help" ? "Help" : group.label);
-  push(section.label);
+  push(labelOf(section));
   if (!locked) push(subLabel);
 
   /* The left menu's items for the open tab. A tab of one section lists
@@ -196,7 +202,7 @@ export default function AppShell({ who, onSwitchUser }) {
     group.sections.map(findSection).forEach((s) => {
       const here = section.key === s.key;
       items.push({
-        id: s.key, label: s.label, depth: 0,
+        id: s.key, label: labelOf(s), depth: 0,
         active: here && (!s.subTabs || locked), parent: here && s.subTabs && !locked,
         locked: s.supervisor && !supervisor,
         onClick: () => open(s.key),
@@ -218,7 +224,7 @@ export default function AppShell({ who, onSwitchUser }) {
       onClick: () => open(section.key, k),
     }))
     : [];
-  const phoneTitle = section.key === "dashboard" ? "Home" : section.label;
+  const phoneTitle = labelOf(section);
   const inBar = PHONE_BAR.some((b) => b.key === section.key);
 
   /* Everything not on the bottom bar, for More: one big row a page. A tab

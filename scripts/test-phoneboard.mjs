@@ -6,11 +6,13 @@
    - a bar of five big buttons along the bottom: Home, Timecard, Jobs,
      Defects, More — with the counts on Jobs and Defects
    - the page's name across the top, no tabs, no breadcrumb
-   - Home says whether you are on the clock, or offers Clock in
+   - Home says whether you are on the clock, or offers Clock in, then
+     big buttons to the pages — no dashboard counts on a phone or iPad
    - work orders, PM due and defects are cards, not tables, and the
      whole work order card opens the order
    - More lists every other page as a big row
-   - an iPad keeps the full layout: no bottom bar
+   - an iPad keeps the full layout: no bottom bar, but the same plain
+     home; a computer keeps the dashboard
 
    Run the built app first:
      VITE_SUPABASE_URL=https://example.supabase.co \
@@ -119,7 +121,16 @@ console.log("\n── home ──");
 let t = await page.locator("main").innerText();
 ok("not on the clock: a big Clock in", /Clock in/.test(t), t.slice(0, 200));
 ok("…and the shortcuts", /Find a truck/.test(t) && /PM & grease/.test(t));
-ok("the counts, two across", (await page.locator("main .dash-card").count()) >= 6);
+ok("…and a big button for each place a mechanic goes",
+  ["Jobs", "Defects", "PM & grease", "Find a truck", "Tires", "Parts"].every((x) =>
+    t.includes(x)), t);
+ok("no dashboard: no count cards", (await page.locator("main .dash-card").count()) === 0);
+ok("…no numbers on the home screen", !/\d/.test(t), t);
+ok("…and no recent activity", !/Lately|Recent activity/.test(t));
+const doors = await page.getByRole("navigation", { name: "Go to" }).getByRole("button").evaluateAll(
+  (els) => els.map((e) => [Math.round(e.getBoundingClientRect().width), Math.round(e.getBoundingClientRect().height)]));
+ok("…two across, each big enough for a thumb",
+  doors.length === 6 && doors.every(([w, h]) => w > PHONE.width / 2 - 40 && h >= 90), JSON.stringify(doors));
 await page.getByRole("button", { name: /Clock in/ }).click();
 await page.waitForTimeout(900);
 ok("Clock in opens the timecard", (await h1()) === "Timecard", await h1());
@@ -180,7 +191,34 @@ console.log("\n── an iPad keeps the full layout ──");
 ok("no bottom bar", (await page.getByRole("navigation", { name: "Phone menu" }).count()) === 0);
 ok("the tabs across the top", (await page.getByRole("navigation", { name: "Sections" }).count()) === 1);
 ok("…and the breadcrumb", (await page.getByLabel("You are here").count()) === 1);
+t = await page.locator("main").innerText();
+t = await page.locator("main [data-home]").innerText();
+ok("iPad home: Clock in and the big buttons", /Clock in/.test(t) && /Find a truck/.test(t) && /Parts/.test(t), t.slice(0, 200));
+ok("…no dashboard on an iPad either", (await page.locator("main .dash-card").count()) === 0
+  && !/\d/.test(t) && !/Recent activity/.test(t), t.slice(0, 300));
+ok("…and it goes by Home", (await page.locator("main h1, h1").first().innerText()).trim() === "Home"
+  || /Home/.test(await page.getByLabel("You are here").innerText()));
+const ipadDoors = await page.getByRole("navigation", { name: "Go to" }).getByRole("button").evaluateAll(
+  (els) => new Set(els.map((e) => Math.round(e.getBoundingClientRect().top))).size);
+ok("…three across", ipadDoors === 2, ipadDoors);
+await page.getByRole("button", { name: /Find a truck/ }).click();
+await page.waitForTimeout(700);
+ok("…a button opens its page", /Truck file/.test(await page.getByLabel("You are here").innerText()));
 await ctx.close();
+
+console.log("\n── a computer keeps the dashboard ──");
+{
+  const c = await browser.newContext({ viewport: { width: 1400, height: 900 } });
+  await c.addInitScript(new Function(`localStorage.setItem("tirewear:who", ${JSON.stringify(ME.email)});`));
+  await fakeRest(c, { rows: rowsFor(false) });
+  const p = await c.newPage();
+  p.on("pageerror", (e) => crashes.push(String(e)));
+  await p.goto(URL_, { waitUntil: "domcontentloaded" });
+  await p.waitForTimeout(1800);
+  ok("the count cards", (await p.locator("main .dash-card").count()) >= 6);
+  ok("…and no big Clock in", (await p.getByRole("navigation", { name: "Go to" }).count()) === 0);
+  await c.close();
+}
 
 ok("no crashes", crashes.length === 0, crashes.join(" | "));
 await browser.close();

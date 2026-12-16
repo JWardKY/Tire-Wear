@@ -4,7 +4,7 @@ import { th, td } from "./ui.jsx";
 import Icon from "./NavIcons.jsx";
 import { loadShop, recentActivity } from "./dashboardData.js";
 import { sayOffline } from "./dbError.js";
-import { usePhone } from "./usePhone.js";
+import { usePhone, useTouch } from "./usePhone.js";
 import { displayName } from "./names.js";
 
 /* ── Shop dashboard ───────────────────────────────────────────────
@@ -14,8 +14,9 @@ import { displayName } from "./names.js";
    open (dashboardData.js), so a card never promises a list it does not
    lead to. Nothing here writes.
 
-   On a phone it is the home screen: whether you are on the clock, two
-   big shortcuts, then the same cards two across with just the number. */
+   On a phone or an iPad it is a plain home screen instead: whether you
+   are on the clock, and big buttons to the pages a mechanic goes to. No
+   counts and no activity — those stay on a computer. */
 
 const WIDTH = 1400;
 
@@ -41,16 +42,18 @@ const clockTime = (v) => {
 
 export default function DashboardSection({ go, who }) {
   const phone = usePhone();
+  const touch = useTouch();
+  const simple = phone || touch;
   const [n, setN] = useState(null);
   const [rows, setRows] = useState(null);
   const [err, setErr] = useState("");
 
   const load = useCallback(async () => {
     try {
-      const [counts, recent] = await Promise.all([loadShop(who), recentActivity(12)]);
+      const [counts, recent] = await Promise.all([loadShop(who), simple ? [] : recentActivity(12)]);
       setN(counts); setRows(recent); setErr("");
     } catch (e) { setErr(sayOffline(e, "load") || e.message || String(e)); }
-  }, [who]);
+  }, [who, simple]);
 
   useEffect(() => {
     load();
@@ -78,7 +81,7 @@ export default function DashboardSection({ go, who }) {
       sub: "Mechanics punched in now", to: () => go?.("now") },
   ] : [];
 
-  if (phone) return <PhoneHome {...{ n, rows, err, cards, go, who }} />;
+  if (simple) return <SimpleHome {...{ n, err, go, who, phone }} />;
 
   return (
     <div className="mx-auto w-full" style={{ maxWidth: WIDTH, padding: "16px 16px 60px" }}>
@@ -156,12 +159,20 @@ export default function DashboardSection({ go, who }) {
   );
 }
 
-/* ── The phone's home screen ──────────────────────────────────────
-   Big and few. The clock first, because it is the first thing a
-   mechanic does with the phone; then the two jobs that take a truck
-   number (look a truck up, record a PM or a grease); then the same
-   counts as the desk, two across, number only. */
-function PhoneHome({ n, rows, err, cards, go, who }) {
+/* ── The phone and iPad home screen ───────────────────────────────
+   Big and few, and no numbers. The clock first, because it is the first
+   thing a mechanic does; then one big button for each page a mechanic
+   goes to. Two across on a phone, three on an iPad. */
+const DOORS = [
+  { label: "Jobs", sub: "Work orders", icon: "work", to: ["work", "orders"] },
+  { label: "Defects", sub: "From the DVIRs", icon: "defects", to: ["defects", "open"] },
+  { label: "PM & grease", sub: "What's due", icon: "pm", to: ["pm", "due"] },
+  { label: "Find a truck", sub: "Its whole file", icon: "truck", to: ["truck"] },
+  { label: "Tires", sub: "Measure, mount, pull", icon: "tire", to: ["tires"] },
+  { label: "Parts", sub: "Find, take, count", icon: "cart", to: ["inventory"] },
+];
+
+function SimpleHome({ n, err, go, who, phone }) {
   const first = displayName(who).split(" ")[0];
   const big = {
     display: "flex", alignItems: "center", gap: 12, width: "100%", minHeight: 64,
@@ -169,19 +180,19 @@ function PhoneHome({ n, rows, err, cards, go, who }) {
     fontSize: 18, fontWeight: 700, textAlign: "left",
   };
   return (
-    <div style={{ padding: "14px 14px 24px" }}>
+    <div data-home className="mx-auto w-full" style={{ maxWidth: 900, padding: phone ? "14px 14px 24px" : "20px 16px 60px" }}>
       {err && (
         <div style={{ background: "#FDECEA", border: "1px solid #F5C2BD", color: C.pull,
           borderRadius: 10, padding: "12px 14px", marginBottom: 12, fontSize: 15 }}>{err}</div>
       )}
 
       {first && (
-        <div style={{ fontSize: 15, color: C.muted, margin: "0 2px 10px" }}>Hi {first}</div>
+        <div style={{ fontSize: phone ? 15 : 18, color: C.muted, margin: "0 2px 10px" }}>Hi {first}</div>
       )}
 
       {n && (n.meSince ? (
         <button type="button" onClick={() => go?.("timecard", "today")}
-          style={{ ...big, minHeight: 76, background: "#E6F2EA", border: `2px solid ${C.good}`, color: C.green900 }}>
+          style={{ ...big, minHeight: phone ? 76 : 88, background: "#E6F2EA", border: `2px solid ${C.good}`, color: C.green900 }}>
           <Icon name="clock" size={30} style={{ color: C.good }} />
           <span style={{ flex: 1 }}>
             On the clock
@@ -193,58 +204,27 @@ function PhoneHome({ n, rows, err, cards, go, who }) {
         </button>
       ) : (
         <button type="button" onClick={() => go?.("timecard", "today")}
-          style={{ ...big, minHeight: 76, background: C.green700, border: "none", color: "#fff",
+          style={{ ...big, minHeight: phone ? 76 : 88, background: C.green700, border: "none", color: "#fff",
             fontSize: 22, justifyContent: "center", letterSpacing: "0.02em" }}>
           <Icon name="clock" size={30} />
           Clock in
         </button>
       ))}
+      {!n && !err && <div style={{ color: C.muted, fontSize: 15, minHeight: 76 }}>Loading…</div>}
 
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginTop: 10 }}>
-        <button type="button" onClick={() => go?.("truck")}
-          style={{ ...big, fontSize: 16, background: "#fff", border: `1px solid ${C.line}`, color: C.ink }}>
-          <Icon name="truck" size={24} style={{ color: C.green700 }} />Find a truck
-        </button>
-        <button type="button" onClick={() => go?.("pm", "due")}
-          style={{ ...big, fontSize: 16, background: "#fff", border: `1px solid ${C.line}`, color: C.ink }}>
-          <Icon name="pm" size={24} style={{ color: C.green700 }} />PM &amp; grease
-        </button>
-      </div>
-
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginTop: 18 }}>
-        {!n && !err && <div style={{ color: C.muted, fontSize: 15 }}>Counting…</div>}
-        {cards.map((c) => (
-          <button key={c.label} type="button" onClick={c.to} className="dash-card"
+      <nav aria-label="Go to" className="home-doors" style={{ display: "grid",
+        gridTemplateColumns: phone ? "1fr 1fr" : "1fr 1fr 1fr", gap: phone ? 10 : 14, marginTop: phone ? 12 : 18 }}>
+        {DOORS.map((d) => (
+          <button key={d.label} type="button" onClick={() => go?.(...d.to)}
             style={{ textAlign: "left", background: C.card, border: `1px solid ${C.line}`,
-              borderRadius: 14, padding: "12px 14px", cursor: "pointer", font: "inherit",
-              color: "inherit", minHeight: 100, display: "flex", flexDirection: "column" }}>
-            <div style={{ fontSize: 36, fontWeight: 600, lineHeight: 1.05,
-              color: c.alert ? C.pull : c.warn ? C.watch : C.ink }}>{c.value}</div>
-            <div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: "auto",
-              paddingTop: 6, color: C.green700, fontWeight: 700, fontSize: 14.5, lineHeight: 1.25 }}>
-              <Icon name={c.icon} size={16} />{c.label}
-            </div>
+              borderRadius: 14, padding: phone ? "14px" : "18px", cursor: "pointer", font: "inherit",
+              color: C.ink, minHeight: phone ? 104 : 128, display: "flex", flexDirection: "column", gap: 8 }}>
+            <Icon name={d.icon} size={phone ? 30 : 36} style={{ color: C.green700 }} />
+            <span style={{ marginTop: "auto", fontSize: phone ? 18 : 21, fontWeight: 700, lineHeight: 1.2 }}>{d.label}</span>
+            <span style={{ fontSize: phone ? 13.5 : 15, color: C.muted, lineHeight: 1.25 }}>{d.sub}</span>
           </button>
         ))}
-      </div>
-
-      {rows && rows.length > 0 && (
-        <section style={{ marginTop: 22 }}>
-          <h2 style={{ margin: "0 2px 8px", fontSize: 17, fontWeight: 700 }}>Lately</h2>
-          <div style={{ background: C.card, border: `1px solid ${C.line}`, borderRadius: 14 }}>
-            {rows.slice(0, 6).map((r, i) => (
-              <div key={r.id} style={{ padding: "12px 14px",
-                borderTop: i ? `1px solid ${C.lineSoft}` : "none" }}>
-                <div style={{ fontSize: 15, lineHeight: 1.35 }}>{r.summary}</div>
-                <div style={{ fontSize: 13, color: C.muted, marginTop: 3 }}>
-                  {r.unit && <b style={{ fontFamily: FM, color: C.ink }}>{r.unit}</b>}
-                  {r.unit ? " · " : ""}{when(r.at)}{r.by ? ` · ${r.by}` : ""}
-                </div>
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
+      </nav>
     </div>
   );
 }

@@ -28,3 +28,11 @@ export function useMedia(query) {
 }
 
 export const usePhone = () => useMedia(PHONE_QUERY);
+
+/* Is this a touch screen — a phone or an iPad, the hands of a mechanic
+   on the floor rather than a mouse at a desk? A phone or iPad gets a
+   plain home screen (the clock and big buttons) in place of the shop
+   dashboard's counts. A computer with a mouse keeps the dashboard, even
+   one with a touch screen, since its main pointer is still the mouse. */
+export const TOUCH_QUERY = "(pointer: coarse)";
+export const useTouch = () => useMedia(TOUCH_QUERY);
