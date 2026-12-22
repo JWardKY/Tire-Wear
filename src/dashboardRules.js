@@ -8,6 +8,24 @@ import { boardProgram, greaseProgram } from "./pmFromCard.js";
 const DAY = 86400000;
 const iso = (ms) => new Date(ms).toISOString();
 
+/* ── Archived from Waiting on Motive ──────────────────────────────
+   A repair that has sat more than 30 days without Motive closing it is
+   not going to be closed by anybody looking at this list, so it comes
+   off the list and out of its counts. Nothing about the defect changes:
+   it is still repaired, the send to Motive still runs, a Motive sync
+   still closes it, and it can still be reopened from the Archived
+   section at the bottom of the page. Shared here so the page, the menu
+   badge and the dashboard card cannot disagree about which ones. */
+export const ARCHIVE_AFTER_DAYS = 30;
+
+export function archivedWait(d, now = Date.now()) {
+  if (d?.state !== "repaired") return false;
+  const at = Date.parse(d.repairedAt ?? d.repaired_at ?? "");
+  /* Whole days, the same count the card shows as "N days waiting on
+     Motive", so a card reading 30 days is never the one archived. */
+  return Number.isFinite(at) && Math.floor((now - at) / DAY) > ARCHIVE_AFTER_DAYS;
+}
+
 export function shopCounts({
   defects = [], orders = [], pmDue = [], pmPrograms = [], tires = [], wear = [], settings = {},
   parts = [], onClock = [], now = Date.now(), who = "",
@@ -38,7 +56,7 @@ export function shopCounts({
   return {
     openDefects: open.length,
     majorDefects: open.filter((d) => d.safety === "unsafe").length,
-    waitingMotive: live.filter((d) => d.state === "repaired").length,
+    waitingMotive: live.filter((d) => d.state === "repaired" && !archivedWait(d, now)).length,
     woOpen: woLive.length,
     woHold: woLive.filter((w) => w.hold_reason).length,
     woDoneWeek: orders.filter((w) => w.state === "done" && w.completed_at && w.completed_at >= weekAgo).length,

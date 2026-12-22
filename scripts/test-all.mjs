@@ -46,6 +46,7 @@ const SUITES = [
   ["test-pullreason", "why a tire came off — needs no key"],
   ["test-pullreport", "the pulled-tires report — needs no key"],
   ["test-dashboard", "the Shop dashboard's counting rules — needs no key"],
+  ["test-defectarchive", "Waiting on Motive archives repairs over 30 days — needs the built app"],
   ["test-newpart", "adding a part by hand: the rules — needs no key"],
   ["test-driveline", "driving time on a timecard — needs no key"],
   ["test-jobclock", "the clock the job screens share — needs no key"],

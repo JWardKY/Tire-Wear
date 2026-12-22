@@ -25,7 +25,7 @@ export { shopCounts, activityRow, SHOP_EVENTS };
 
 export async function loadShop(who = "") {
   const [defects, orders, pmDue, pmPrograms, tires, wear, settings, parts, onClock] = await Promise.all([
-    fetchAll("tw_defects", "id,state,safety", "id"),
+    fetchAll("tw_defects", "id,state,safety,repaired_at", "id"),
     fetchAll("tw_work_orders", "id,state,hold_reason,completed_at", "id"),
     fetchAll("tw_pm_due", "vehicle_id,program_id,level", "vehicle_id"),
     fetchAll("tw_pm_programs", "id,name,active", "id"),
