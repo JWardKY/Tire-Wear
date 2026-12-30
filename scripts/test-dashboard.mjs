@@ -1,7 +1,7 @@
 /* The Shop dashboard's counting rules: each card counts what the page it
    opens lists, and the activity list never carries pay records.
    node scripts/test-dashboard.mjs */
-import { shopCounts, activityRow, SHOP_EVENTS } from "../src/dashboardRules.js";
+import { shopCounts, activityRow, SHOP_EVENTS, archivedWait } from "../src/dashboardRules.js";
 
 let bad = 0;
 const ok = (l, v, d) => { if (!v) bad++; console.log(`${v ? " ok " : " !! "} ${l}${!v && d ? ` — ${d}` : ""}`); };
@@ -14,7 +14,9 @@ const n = shopCounts({
   defects: [
     { state: "open", safety: "unsafe" }, { state: "open", safety: "ok" },
     { state: "claimed", safety: "ok" },                 // still open: not repaired, not closed
-    { state: "repaired" }, { state: "repaired" }, { state: "closed" },
+    { state: "repaired", repaired_at: ago(3) }, { state: "repaired", repaired_at: ago(30) },
+    { state: "repaired", repaired_at: ago(31) },        // archived: waited over 30 days
+    { state: "closed" },
   ],
   orders: [
     { state: "open" }, { state: "in progress", hold_reason: "Parts" }, { state: "on hold" },
@@ -56,7 +58,12 @@ const n = shopCounts({
 console.log("── defects ──");
 ok("open is not repaired and not closed", n.openDefects === 3, n.openDefects);
 ok("major is the unsafe ones among them", n.majorDefects === 1);
-ok("waiting on Motive is repaired, not closed", n.waitingMotive === 2);
+ok("waiting on Motive is repaired, not closed, and not archived", n.waitingMotive === 2, n.waitingMotive);
+ok("archived after 30 days waiting", archivedWait({ state: "repaired", repairedAt: ago(31) }, NOW)
+  && !archivedWait({ state: "repaired", repairedAt: ago(30) }, NOW));
+ok("only a repair is archived", !archivedWait({ state: "open", repaired_at: ago(90) }, NOW)
+  && !archivedWait({ state: "closed", repaired_at: ago(90) }, NOW));
+ok("no repair date, not archived", !archivedWait({ state: "repaired" }, NOW));
 
 console.log("\n── work orders ──");
 ok("open is open or in progress — the Work page's own list", n.woOpen === 2, n.woOpen);

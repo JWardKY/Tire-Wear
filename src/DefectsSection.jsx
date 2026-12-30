@@ -8,6 +8,7 @@ import * as shop from "./shopData.js";
 import { actorFor, readUnlock } from "./identity.js";
 import { sayOffline } from "./dbError.js";
 import { DvirThumb, dvirLine } from "./DvirPhoto.jsx";
+import { archivedWait, ARCHIVE_AFTER_DAYS } from "./dashboardRules.js";
 
 /* ── The Defects section ──────────────────────────────────────────
    A defect is something wrong with a truck: today entered by hand,
@@ -71,6 +72,7 @@ export default function DefectsSection({ who, tab, onBusy, focus, onClearFocus }
   const [adding, setAdding] = useState(false);
   const [repairing, setRepairing] = useState(null);
   const [q, setQ] = useState("");
+  const [showArchived, setShowArchived] = useState(false);
 
   const reload = useCallback(async () => {
     /* The Motive side is read alongside, not instead of: if that table
@@ -127,11 +129,13 @@ export default function DefectsSection({ who, tab, onBusy, focus, onClearFocus }
     }
   }, [reload]);
 
-  const shown = useMemo(() => {
+  /* Waiting on Motive is split in two: the ones still worth chasing,
+     and the ones archived for waiting over 30 days (dashboardRules.js). */
+  const [shown, archived] = useMemo(() => {
     const s = q.trim().toLowerCase();
     const wantRepaired = tab === "repaired";
     const wantClosed = tab === "closed";
-    return defects
+    const all = defects
       .filter((d) => (wantClosed
         ? d.state === "closed"
         : d.state !== "closed" && (d.state === "repaired") === wantRepaired))
@@ -144,11 +148,24 @@ export default function DefectsSection({ who, tab, onBusy, focus, onClearFocus }
         : wantClosed
         ? (a, b) => String(b.closedAt || "").localeCompare(String(a.closedAt || ""))
         : byUrgency);
+    if (!wantRepaired) return [all, []];
+    const now = Date.now();
+    return [all.filter((d) => !archivedWait(d, now)), all.filter((d) => archivedWait(d, now))];
   }, [defects, tab, q, focus, who]);
 
   const live = defects.filter((d) => d.state !== "closed");
   const openCount = live.filter((d) => d.state !== "repaired").length;
   const unsafeCount = live.filter((d) => d.state !== "repaired" && d.safety === "unsafe").length;
+
+  const row = (d) => (
+    <DefectRow key={d.id} d={d} who={who} busy={busy} dvir={dvirs.get(d.id)}
+      photo={photos.get(d.photoPath)}
+      onClaim={() => run(() => shop.claimDefect(d.id, actorNow()))}
+      onRelease={() => run(() => shop.releaseDefect(d.id))}
+      onRepair={() => setRepairing(d)}
+      onReopen={() => run(() => shop.reopenDefect(d.id))}
+      onPriority={(p) => run(() => shop.setDefectPriority(d.id, p))} />
+  );
 
   if (!ready) return <div style={{ padding: 40, color: C.muted }}>Loading defects…</div>;
 
@@ -196,19 +213,38 @@ export default function DefectsSection({ who, tab, onBusy, focus, onClearFocus }
         {tab === "repaired" && shown.length > 0 && <AwaitingClose rows={shown} dvirs={dvirs} />}
         {tab === "closed" && shown.length > 0 && <ClosedNote />}
 
-        {shown.length === 0 ? (
+        {shown.length === 0 && archived.length === 0 ? (
           <Empty tab={tab} q={q} />
+        ) : shown.length === 0 ? (
+          <div style={{ background: C.card, border: `1px solid ${C.line}`, borderRadius: 8,
+            padding: "16px 18px", fontSize: 14, color: C.muted }}>
+            Nothing repaired in the last {ARCHIVE_AFTER_DAYS} days is waiting on Motive.
+          </div>
         ) : (
           <div className="grid gap-2">
-            {shown.map((d) => (
-              <DefectRow key={d.id} d={d} who={who} busy={busy} dvir={dvirs.get(d.id)}
-                photo={photos.get(d.photoPath)}
-                onClaim={() => run(() => shop.claimDefect(d.id, actorNow()))}
-                onRelease={() => run(() => shop.releaseDefect(d.id))}
-                onRepair={() => setRepairing(d)}
-                onReopen={() => run(() => shop.reopenDefect(d.id))}
-                onPriority={(p) => run(() => shop.setDefectPriority(d.id, p))} />
-            ))}
+            {shown.map(row)}
+          </div>
+        )}
+
+        {archived.length > 0 && (
+          <div data-archived style={{ marginTop: 18 }}>
+            <button type="button" onClick={() => setShowArchived((v) => !v)}
+              aria-expanded={showArchived}
+              style={{ width: "100%", minHeight: 48, textAlign: "left", cursor: "pointer",
+                background: C.paper, border: `1px dashed ${C.line}`, borderRadius: 8,
+                padding: "10px 14px", color: C.ink }}>
+              <span style={{ fontFamily: FD, fontSize: 15, fontWeight: 700, color: C.green900 }}>
+                {showArchived ? "▾" : "▸"} Archived — {archived.length} waited over {ARCHIVE_AFTER_DAYS} days
+              </span>
+              <span style={{ display: "block", fontSize: 12.5, color: C.muted, marginTop: 2 }}>
+                Off the list and out of the counts. Still repaired, and still closes if Motive closes it.
+              </span>
+            </button>
+            {showArchived && (
+              <div className="grid gap-2" style={{ marginTop: 8, opacity: 0.85 }}>
+                {archived.map(row)}
+              </div>
+            )}
           </div>
         )}
       </div>

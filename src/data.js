@@ -75,6 +75,7 @@ const toReading = (r) => ({
   date: r.reading_date,
   odo: r.odometer,
   d: Number(r.depth_32nds),
+  by: r.recorded_by || "",
 });
 
 const toOdo = (r, vehNumById) => ({
