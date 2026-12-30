@@ -72,6 +72,8 @@ const SUITES = [
   ["test-retreadboard", "recording a retread's cap count — needs the app served"],
   ["test-analysisboard", "a brand chart per axle — needs the app served"],
   ["test-pulledboard", "Tires → Pulled tires — needs the app served"],
+  ["test-readreport", "Tires → Tread readings, the counting rules — needs no key"],
+  ["test-readsboard", "Tires → Tread readings — needs the app served"],
   ["test-shellboard", "the frame and the Shop dashboard — needs the app served"],
   ["test-phoneboard", "the app on a phone: bottom bar, home, cards — needs the app served"],
   ["test-addpartboard", "Parts → Add a part — needs the app served"],

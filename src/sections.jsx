@@ -98,6 +98,7 @@ export const SECTIONS = [
     subTabs: [
       ["fleet", "Fleet"],
       ["analysis", "Analysis"],
+      ["reads", "Tread readings"],
       ["pulled", "Pulled tires"],
       ["catalog", "Tire catalog"],
       ["settings", "Settings"],
@@ -191,6 +192,7 @@ export const ICONS = {
   "work:orders": "work", "work:history": "history",
   "pm:due": "pm", "pm:history": "history", "pm:programs": "list",
   "tires:fleet": "tire", "tires:analysis": "chart", "tires:pulled": "pulled",
+  "tires:reads": "history",
   "tires:catalog": "book", "tires:settings": "gear",
   "inventory:reorder": "cart", "inventory:order": "inbox", "inventory:stock": "box",
   "inventory:requests": "list", "inventory:issued": "out", "inventory:vendors": "people",

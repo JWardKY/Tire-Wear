@@ -33,6 +33,7 @@ import * as setup from "./setupData.js";
 import { readUnlock, writeUnlock } from "./identity.js";
 import * as fc from "./tireForecast.js";
 import PulledTires from "./PulledTires.jsx";
+import TreadReadings from "./TreadReadings.jsx";
 import { hms, liveSeconds, realHours, sayLong, suggestCode, tireCode, toggle, EMPTY, treadEntry }
   from "./jobClock.js";
 
@@ -409,6 +410,9 @@ export default function TireWear({ who, tab, onBusy }) {
             <ReplacementForecast {...{ tires, tireStats, odos }} />
             <Analysis {...{ tires, tireStats, settings, byNum, models }} />
           </div>
+        )}
+        {tab === "reads" && (
+          <TreadReadings {...{ fleet, tires, readings }} />
         )}
         {tab === "pulled" && (
           <PulledTires {...{ tires, tireStats, byNum }} configs={CONFIGS} />
